@@ -79,6 +79,11 @@ Database `dw` in cluster `17/main`, encoding `UTF8`, locale `C.UTF-8`.
 Default privileges are set `FOR ROLE dw_owner`. New tables only get grants automatically **if they are created as `dw_owner`**, which is why every migration starts with `SET ROLE dw_owner;`.
 
 **Existing tables:**
+- `meta.schema_migrations`, `meta.watermarks` (V001).
+- `staging.openfema_raw` (V001): one row per `(dataset, source_id)`, JSONB payload + sha256 hash.
+- `staging.openfema_seen` (V002): ids read by an in-progress full load; emptied when it completes.
+- `core` (V001): `dim_date`, `dim_location`, `dim_disaster`, `fct_disaster_area`, `fct_nfip_claim`.
+- `mart` views (V002, SELECT to `analyst_ro`): `v_county_year_summary` (disasters by declaration year, claims by loss year), `v_disaster_claims`, `v_state_incident_types`. Views are DDL and live in migrations; `etl_writer` has no privileges on `mart`.
 - `meta.etl_runs`: `run_id` (identity), `source`, `started_at`, `finished_at`, `status` (`running|success|failed`), `rows_loaded`, `params` (jsonb), `error`.
 
 **pg_hba / listen:** `listen_addresses='*'`; only `hostssl` + `scram-sha-256` are allowed.
@@ -92,8 +97,6 @@ Connect from the workstation:
 psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 ```
 
-**App code:** `src/scraper_warehouse/warehouse/models.py` defines the initial pydantic `ScrapedRecord` (`source_url`, `scraped_at`, `payload`). It maps naturally onto a `staging` row and gets refined per source.
-
 ## Backups
 - **TrueNAS:** dataset `dw-backups` (subfolders `pgdump/`, `raw/`). It is NFS-shared to `192.168.1.10` only with maproot root, and has daily ZFS snapshots (keep 14).
 - **Proxmox:** storage `truenas-dw` mounted at `/mnt/pve/truenas-dw`.
@@ -104,6 +107,7 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 > - Storage `truenas-dw` is **not registered** in Proxmox. `pve_list_storage` and cluster resources show only `local` and `local-lvm`, and listing `truenas-dw` content returns `storage 'truenas-dw' does not exist`.
 > - The node's task log has **no `vzdump` task** in its last ~190 entries.
 > - The mp0 paths under `/mnt/pve/truenas-dw/` still resolve, because both CTs are running. Either the NFS share is mounted outside PVE storage config (fstab/manual), or those directories are on the host's **local disk**. If they are local, the dumps and raw archive are not reaching TrueNAS.
+> - **Confirmed 2026-11-25:** inside CT 220, `findmnt /mnt/raw` shows source `/dev/mapper/pve-root[/mnt/pve/truenas-dw/raw]` (ext4). The raw archive is on the Proxmox host's **local root disk, not NFS**. CT 210's `pgdump/` uses the same parent path and is probably affected too (not checked).
 > - To check on the host: `findmnt /mnt/pve/truenas-dw`, `pvesm status`, and Datacenter → Backup for the weekly job. See [[tasks]].
 
 ## Access Control
@@ -124,25 +128,37 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 - **`pct` is host-only.** It does not exist inside CTs.
 - **Passwords in psql:** pass them with psql variables (`:'var'`) so they never appear in shell history.
 
-## Open Decisions
-1. **Data source:** not chosen yet (USASpending.gov was only an example).
-2. **Star schema** for that source, and the migrations for `staging`/`core`/`mart` (run as `dw_migrator`).
-3. **Scheduler** for the ETL in CT 220: systemd timer or cron.
-4. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
-5. **Backup path:** resolve the `truenas-dw` storage / vzdump gap above.
+## Pipeline (OpenFEMA, added 2026-11-25)
+Source details: [[scraping-targets]]. Package `src/dw_etl/`, deployed to `/opt/etl/app` (editable install in `/opt/etl/.venv`).
 
-## Project Structure (scaffolded 2026-11-17)
+`API page -> gzip archive -> pydantic validate -> staging.openfema_raw -> transform/*.sql -> core -> mart views`
+
+- **CLI:** `python -m dw_etl run --dataset {declarations,claims} [--full|--incremental] [--max-pages N]` (incremental is the default; no watermark means full) and `python -m dw_etl transform`. Connection uses `PG*` env vars + `.pgpass`.
+- **Commits:** each page commits data and `params.next_skip` together. An interrupted run resumes from the last committed page, reusing its `run_id`.
+- **Concurrency:** a session advisory lock per dataset and one for transform. A second run logs "skipping" and exits 0.
+- **Rejects:** records failing validation are logged and counted in `etl_runs.params.rejects`; they are not staged but stay in the raw archive.
+- **`rows_loaded`** counts new or changed staging rows, not rows read (`params.records`).
+- **Declarations incremental:** `lastRefresh` > watermark minus 1 day.
+- **Claims incremental:** no per-record `lastRefresh`. If `lastDataSetRefresh` is not newer than the watermark, nothing is fetched; otherwise a full snapshot runs. The claims watermark holds `lastDataSetRefresh`.
+- **Snapshot pruning:** a completed full load **deletes** staging rows absent from the new snapshot (ids are reassigned on reload), and the transform then removes the matching facts. It fails without deleting if fewer than 99% of the catalog records were read, or if claims were reloaded mid-run; it refuses to prune if the new snapshot is under 95% the size of what it would delete.
+- **Transform order:** `01_dim_location`, `02_dim_disaster`, `03_fct_disaster_area`, `04_fct_nfip_claim`. Each file is one idempotent transaction and only rewrites changed rows.
+- **Claim -> disaster match:** same county and loss date within the incident period (begin + 30 days if no end). DR preferred, then earliest declared. Statewide (`000`) declarations do not match county claims.
+
+**Scheduling (CT 220):** `dw-etl-daily.timer` at 03:30 container time (UTC) runs `infra/bin/dw-etl-daily.sh`. Units are in `infra/systemd/`; non-secret env is `/etc/dw-etl.env` (see `dw-etl.env.example`).
+
+**Deploy** (CT 220 has no rsync):
+```bash
+git archive HEAD | ssh root@192.168.1.22 'tar -x -C /opt/etl/app && chown -R etl:etl /opt/etl/app'
 ```
-data-scraper-warehouse/
-  pyproject.toml          # PEP 621 metadata + deps, installable via `pip install -e .`
-  .gitignore
-  .venv/                  # local virtual environment (not committed)
-  src/scraper_warehouse/
-    scraper/              # site-specific scraping modules
-    ingestion/            # validation/transform before warehouse load
-    warehouse/
-      models.py           # pydantic schemas, starting with ScrapedRecord
-    query/                # query API/UI layer
-  tests/
+
+**Progress:**
+```bash
+ssh root@192.168.1.22 'journalctl -u dw-claims-backfill -n 20 --no-pager'
+psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require" -c "select run_id, source, status, started_at, finished_at, rows_loaded, params->>'records' as records_read, params->>'rejects' as rejects, error from meta.etl_runs order by run_id desc limit 5"
 ```
-Env management uses stdlib `venv` (poetry is not installed). Core deps: pydantic, sqlalchemy, requests, beautifulsoup4, python-dotenv. Dev deps: pytest, ruff, mypy.
+
+**Raw archive:** `/mnt/raw/openfema/<dataset>/<run_id>/page_<skip>.json.gz`.
+
+## Open Decisions
+1. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
+2. **Backup path:** resolve the `truenas-dw` storage / vzdump gap above.
