@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily dw ETL at 03:30 (CT 220 local time, UTC)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

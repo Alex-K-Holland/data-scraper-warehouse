@@ -1,0 +1,12 @@
+[Unit]
+Description=dw ETL: daily OpenFEMA incremental + transform
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=etl
+WorkingDirectory=/opt/etl/app
+EnvironmentFile=/etc/dw-etl.env
+ExecStart=/opt/etl/app/infra/bin/dw-etl-daily.sh
+TimeoutStartSec=6h
