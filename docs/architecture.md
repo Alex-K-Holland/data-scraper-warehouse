@@ -100,16 +100,14 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 ## Backups
 - **TrueNAS:** dataset `dw-backups` (subfolders `pgdump/`, `raw/`). It is NFS-shared to `192.168.1.10` only with maproot root, and has daily ZFS snapshots (keep 14).
 - **Proxmox:** storage `truenas-dw` (NFS, `192.168.1.209:/mnt/hdd-pool/dw-backups`) mounted on the host at `/mnt/pve/truenas-dw`, and bind-mounted into both CTs (`pgdump/` -> CT 210 `/mnt/backups`, `raw/` -> CT 220 `/mnt/raw`).
-- **pg_dump:** runs nightly at 06:00 UTC (moved from 02:15 on 2026-11-25) via `/etc/cron.d/dw-pgdump` in CT 210 and writes `-Fc` files to `/mnt/backups/dw_YYYY-MM-DD.dump`, with 14-day retention. A test dump was verified.
-- **vzdump:** a weekly vzdump of pool `dw` to `truenas-dw` is intended.
-
+- **pg_dump:** runs nightly at 06:00 UTC via `/etc/cron.d/dw-pgdump` in CT 210 and writes `-Fc` files to `/mnt/backups/dw_YYYY-MM-DD.dump`, with 14-day retention. A test dump was verified.
+- **vzdump:** a weekly vzdump of pool `dw` to `truenas-dw` is intended, but none has been found in the node's task log (see Open Decisions).
 - **Schedule (both containers on UTC):** ETL 03:30, then `pg_dump` 06:00, so each dump includes that night's load. Nothing enforces the ordering: an ETL run longer than 2.5 h would be captured partway.
 
 > [!note] Backup path fixed and verified 2026-11-25
-> - `truenas-dw` is registered in Proxmox as type `nfs`, content `backup`, active (checked via MCP).
-> - CT 210 `findmnt /mnt/backups` -> `192.168.1.209:/mnt/hdd-pool/dw-backups/pgdump` (nfs4); `postgres` can write.
-> - CT 220 `findmnt /mnt/raw` -> `192.168.1.209:/mnt/hdd-pool/dw-backups/raw` (nfs4); `etl` can write. Archive files from before the fix passed `gzip -t`.
-> - **Still open:** no `vzdump` task in the node's last 40 task-log entries. The first dump after the OpenFEMA load (2026-11-26 06:00 UTC) has not been checked yet.
+> - `truenas-dw` is registered in Proxmox (type `nfs`, active).
+> - `findmnt` shows nfs4 from TrueNAS in both CTs; `postgres` can write to `/mnt/backups` and `etl` to `/mnt/raw`.
+> - Not yet checked: the first dump containing the OpenFEMA load (2026-11-26 06:00 UTC).
 
 ## Access Control
 - On the flat LAN, OPNsense does **not** filter traffic between the workstation and the CTs. **`pg_hba.conf` is the primary control.**
@@ -162,5 +160,5 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require" -c "select r
 **Raw archive:** `/mnt/raw/openfema/<dataset>/<run_id>/page_<skip>.json.gz`.
 
 ## Open Decisions
-1. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
-2. **vzdump:** create or confirm the weekly job (see Backups).
+1. **vzdump:** create or confirm the weekly job for pool `dw` (see Backups).
+2. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
