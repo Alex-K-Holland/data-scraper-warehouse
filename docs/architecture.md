@@ -99,16 +99,17 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 
 ## Backups
 - **TrueNAS:** dataset `dw-backups` (subfolders `pgdump/`, `raw/`). It is NFS-shared to `192.168.1.10` only with maproot root, and has daily ZFS snapshots (keep 14).
-- **Proxmox:** storage `truenas-dw` mounted at `/mnt/pve/truenas-dw`.
-- **pg_dump:** runs nightly at 02:15 via `/etc/cron.d/dw-pgdump` in CT 210 and writes `-Fc` files to `/mnt/backups/dw_YYYY-MM-DD.dump`, with 14-day retention. A test dump was verified.
+- **Proxmox:** storage `truenas-dw` (NFS, `192.168.1.209:/mnt/hdd-pool/dw-backups`) mounted on the host at `/mnt/pve/truenas-dw`, and bind-mounted into both CTs (`pgdump/` -> CT 210 `/mnt/backups`, `raw/` -> CT 220 `/mnt/raw`).
+- **pg_dump:** runs nightly at 06:00 UTC (moved from 02:15 on 2026-11-25) via `/etc/cron.d/dw-pgdump` in CT 210 and writes `-Fc` files to `/mnt/backups/dw_YYYY-MM-DD.dump`, with 14-day retention. A test dump was verified.
 - **vzdump:** a weekly vzdump of pool `dw` to `truenas-dw` is intended.
 
-> [!warning] Verification gap (MCP check, 2026-11-18)
-> - Storage `truenas-dw` is **not registered** in Proxmox. `pve_list_storage` and cluster resources show only `local` and `local-lvm`, and listing `truenas-dw` content returns `storage 'truenas-dw' does not exist`.
-> - The node's task log has **no `vzdump` task** in its last ~190 entries.
-> - The mp0 paths under `/mnt/pve/truenas-dw/` still resolve, because both CTs are running. Either the NFS share is mounted outside PVE storage config (fstab/manual), or those directories are on the host's **local disk**. If they are local, the dumps and raw archive are not reaching TrueNAS.
-> - **Confirmed 2026-11-25:** inside CT 220, `findmnt /mnt/raw` shows source `/dev/mapper/pve-root[/mnt/pve/truenas-dw/raw]` (ext4). The raw archive is on the Proxmox host's **local root disk, not NFS**. CT 210's `pgdump/` uses the same parent path and is probably affected too (not checked).
-> - To check on the host: `findmnt /mnt/pve/truenas-dw`, `pvesm status`, and Datacenter → Backup for the weekly job. See [[tasks]].
+- **Schedule (both containers on UTC):** ETL 03:30, then `pg_dump` 06:00, so each dump includes that night's load. Nothing enforces the ordering: an ETL run longer than 2.5 h would be captured partway.
+
+> [!note] Backup path fixed and verified 2026-11-25
+> - `truenas-dw` is registered in Proxmox as type `nfs`, content `backup`, active (checked via MCP).
+> - CT 210 `findmnt /mnt/backups` -> `192.168.1.209:/mnt/hdd-pool/dw-backups/pgdump` (nfs4); `postgres` can write.
+> - CT 220 `findmnt /mnt/raw` -> `192.168.1.209:/mnt/hdd-pool/dw-backups/raw` (nfs4); `etl` can write. Archive files from before the fix passed `gzip -t`.
+> - **Still open:** no `vzdump` task in the node's last 40 task-log entries. The first dump after the OpenFEMA load (2026-11-26 06:00 UTC) has not been checked yet.
 
 ## Access Control
 - On the flat LAN, OPNsense does **not** filter traffic between the workstation and the CTs. **`pg_hba.conf` is the primary control.**
@@ -123,6 +124,7 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 - Homelab Postgres is the system of record. AWS S3 is optional and for exports only.
 
 ## Gotchas / Lessons
+- **`pvesm add` failed silently on day 1 (placeholder export path).** The bind mounts still worked because `/mnt/pve/truenas-dw` existed as a plain directory on the host's root disk, so dumps and raw pages went to local disk until 2026-11-25. After any storage change, check `pvesm status` on the host and `findmnt` inside each CT: a writable path proves nothing.
 - **Locale on Debian 13 LXC:** the templates have no locale set, so Postgres initialized as `SQL_ASCII`. The fix was to generate `en_US.UTF-8` and recreate the cluster with `C.UTF-8`. **Do this on any new CT before installing Postgres.**
 - **`pct enter`:** commands pasted in the same block after `pct enter <id>` get lost. Enter the CT first, then paste.
 - **`pct` is host-only.** It does not exist inside CTs.
@@ -161,4 +163,4 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require" -c "select r
 
 ## Open Decisions
 1. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
-2. **Backup path:** resolve the `truenas-dw` storage / vzdump gap above.
+2. **vzdump:** create or confirm the weekly job (see Backups).
