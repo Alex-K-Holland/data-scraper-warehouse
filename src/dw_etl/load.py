@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 WATERMARK_OVERLAP = timedelta(days=1)
 MIN_SNAPSHOT_RATIO = 0.99   # completed snapshot must cover this share of the catalog recordCount
-PRUNE_MIN_RATIO = 0.95      # never prune if the new snapshot is much smaller than what we hold
+PRUNE_MIN_RATIO = 0.95      # never prune if the new snapshot is under this share of the previous
 
 
 def canonical_json(record: dict) -> str:
@@ -248,14 +248,38 @@ def _complete_snapshot(conn, client, ds: Dataset, run_id: int, refresh: str, par
                    "WHERE s.run_id=%s AND s.source_id=t.source_id)")
     stale = conn.execute(f"SELECT count(*) FROM staging.openfema_raw t WHERE {stale_where}",
                          (ds.entity, run_id)).fetchone()[0]
-    total = conn.execute("SELECT count(*) FROM staging.openfema_raw WHERE dataset=%s",
-                         (ds.entity,)).fetchone()[0]
-    # `total - stale` is the current snapshot, `stale` is what it replaces
-    if stale and seen < PRUNE_MIN_RATIO * stale:
-        params["prune_refused"] = stale
-        log.error("%s: NOT pruning %d stale rows, new snapshot has only %d", ds.entity, stale, seen)
-    elif stale:
-        conn.execute(f"DELETE FROM staging.openfema_raw t WHERE {stale_where}", (ds.entity, run_id))
-        params["pruned"] = stale
-        log.info("%s: pruned %d superseded rows of %d", ds.entity, stale, total)
+    previous = _previous_snapshot_rows(conn, ds, run_id)
+    if stale and not prune_allowed(seen, previous):
+        # Keep everything; params["snapshot_rows"] stays unset so the next full load is
+        # still compared against the last snapshot that was accepted.
+        params["prune_refused"] = {"stale": stale, "seen": seen, "previous": previous}
+        log.warning("%s: NOT pruning %d stale rows: new snapshot has %d rows, under %.0f%% of "
+                    "the previous %d", ds.entity, stale, seen, PRUNE_MIN_RATIO * 100, previous)
+    else:
+        if stale:
+            conn.execute(f"DELETE FROM staging.openfema_raw t WHERE {stale_where}",
+                         (ds.entity, run_id))
+            params["pruned"] = stale
+            log.info("%s: pruned %d superseded rows (previous snapshot %d, new %d)",
+                     ds.entity, stale, previous, seen)
+        params["snapshot_rows"] = seen
     conn.execute("DELETE FROM staging.openfema_seen WHERE run_id=%s", (run_id,))
+
+
+def prune_allowed(seen: int, previous: int) -> bool:
+    """A new snapshot may replace the old one only if it is at least PRUNE_MIN_RATIO its size."""
+    return seen >= PRUNE_MIN_RATIO * previous
+
+
+def _previous_snapshot_rows(conn, ds: Dataset, run_id: int) -> int:
+    """Row count of the last accepted snapshot. Before any run recorded one, fall back to the
+    staging rows that already existed when this run started."""
+    row = conn.execute(
+        "SELECT (params->>'snapshot_rows')::bigint FROM meta.etl_runs WHERE source=%s "
+        "AND status='success' AND params ? 'snapshot_rows' AND run_id<>%s "
+        "ORDER BY run_id DESC LIMIT 1", (ds.entity, run_id)).fetchone()
+    if row:
+        return row[0]
+    return conn.execute(
+        "SELECT count(*) FROM staging.openfema_raw WHERE dataset=%s AND first_seen_at < "
+        "(SELECT started_at FROM meta.etl_runs WHERE run_id=%s)", (ds.entity, run_id)).fetchone()[0]
