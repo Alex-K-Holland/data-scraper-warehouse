@@ -7,6 +7,7 @@ After=network-online.target
 Type=oneshot
 User=etl
 WorkingDirectory=/opt/etl/app
+# /usr/local/bin/dw-etl (called by the script) reads this same file, so manual runs match.
 EnvironmentFile=/etc/dw-etl.env
 ExecStart=/opt/etl/app/infra/bin/dw-etl-daily.sh
 TimeoutStartSec=6h

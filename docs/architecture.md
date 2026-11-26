@@ -158,9 +158,14 @@ Source details: [[scraping-targets]]. Package `src/dw_etl/`, deployed to `/opt/e
 - **Claim location:** `countyCode` (5-digit FIPS) when present. Claims with no county code go to the state's statewide `dim_location` row (`<state FIPS>000`), which `01_dim_location` creates if missing; state FIPS is looked up from existing `dim_location` rows by postal code. Anything still unresolved (state `UN`, ~16k; or a code with no `dim_location` row) goes to the Unknown member `00000` and is not matched to a disaster.
 - **Claim -> disaster match:** same county and loss date within the incident period (begin + 30 days if no end). DR preferred, then earliest declared. Statewide (`000`) declarations do not match county claims, and statewide claims (no county code) are not matched, since `000` declarations include tribal areas.
 
-**Scheduling (CT 220):** `dw-etl-daily.timer` at 03:30 container time (UTC) runs `infra/bin/dw-etl-daily.sh`. Units are in `infra/systemd/`; non-secret env is `/etc/dw-etl.env` (see `dw-etl.env.example`).
+**Scheduling (CT 220):** `dw-etl-daily.timer` at 03:30 container time (UTC) runs `infra/bin/dw-etl-daily.sh`, which calls each step through `dw-etl`. Units are in `infra/systemd/`; non-secret env is `/etc/dw-etl.env` (see `dw-etl.env.example`).
 
-**Deploy** (CT 220 has no rsync):
+**Manual runs (CT 220):** use `dw-etl <args>` (`/usr/local/bin/dw-etl`, source `infra/bin/dw-etl`), e.g. `dw-etl transform --force`. Run as root it re-executes as `etl`; it then loads `/etc/dw-etl.env` (the units' `EnvironmentFile`, values taken literally), sets `HOME=/home/etl` (for `.pgpass`), and runs `python -m dw_etl "$@"` from `/opt/etl/app` with `exec`, so signals reach Python. A plain `runuser -u etl -- python -m dw_etl ...` fails: it has no `PG*` env and the wrong `HOME`. The wrapper is installed as a root-owned copy, not a symlink, because root runs it and `/opt/etl/app` is owned by `etl`. Re-install it after a deploy that changes it:
+```bash
+ssh root@192.168.1.22 'install -o root -g root -m 0755 /opt/etl/app/infra/bin/dw-etl /usr/local/bin/dw-etl'
+```
+
+**Deploy** (CT 220 has no rsync; then re-install `dw-etl` if it changed, see Manual runs):
 ```bash
 git archive HEAD | ssh root@192.168.1.22 'tar -x -C /opt/etl/app && chown -R etl:etl /opt/etl/app'
 ```

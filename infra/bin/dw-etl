@@ -1,0 +1,40 @@
+#!/bin/sh
+# dw-etl: run `python -m dw_etl "$@"` as etl with the same environment as the systemd units.
+# Installed on CT 220 as a root-owned copy:
+#   install -o root -g root -m 0755 /opt/etl/app/infra/bin/dw-etl /usr/local/bin/dw-etl
+# (a copy, not a symlink: /opt/etl/app is owned by etl, and root runs this file).
+#
+#   dw-etl transform --force
+#   dw-etl run --dataset claims --incremental
+#
+# Run it as root or as etl. As root it re-executes itself as etl.
+set -eu
+
+ENV_FILE=/etc/dw-etl.env       # same file as EnvironmentFile= in dw-etl-daily.service
+ETL_USER=etl
+ETL_HOME=/home/etl             # ~/.pgpass (etl_writer) is read from here
+APP_DIR=/opt/etl/app
+PYTHON=/opt/etl/.venv/bin/python
+
+if [ "$(id -u)" -eq 0 ]; then
+    exec runuser -u "$ETL_USER" -- "$0" "$@"
+fi
+if [ "$(id -un)" != "$ETL_USER" ]; then
+    echo "dw-etl: run as root or $ETL_USER, not $(id -un)" >&2
+    exit 1
+fi
+
+# Parse KEY=VALUE lines like systemd does for our file: values are taken literally (no shell
+# expansion); blank lines and #/; comments are skipped.
+[ -r "$ENV_FILE" ] || { echo "dw-etl: cannot read $ENV_FILE" >&2; exit 1; }
+while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+        ''|'#'*|';'*) continue ;;
+        [A-Za-z_]*=*) export "$line" ;;
+        *) echo "dw-etl: ignoring malformed line in $ENV_FILE: $line" >&2 ;;
+    esac
+done < "$ENV_FILE"
+
+export HOME="$ETL_HOME"
+cd "$APP_DIR"
+exec "$PYTHON" -m dw_etl "$@"
