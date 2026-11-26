@@ -1,13 +1,15 @@
 -- Paid amounts are gross (amountPaidOn*), not net of recoveries. waterDepth is inches.
 -- Claims with no county code go to their state's statewide row (created by 01_dim_location).
+-- Anything still unresolved (state 'UN', unknown codes) goes to the Unknown member '00000' (V004).
 CREATE TEMP TABLE _statewide ON COMMIT DROP AS
 SELECT DISTINCT ON (state_code) state_code::text AS state_code, location_key
   FROM core.dim_location WHERE is_statewide AND state_code IS NOT NULL
  ORDER BY state_code, fips5;
 
 CREATE TEMP TABLE _claim ON COMMIT DROP AS
-SELECT r.source_id, coalesce(l.location_key, s.location_key) AS location_key,
+SELECT r.source_id, coalesce(l.location_key, s.location_key, u.location_key) AS location_key,
        nullif(r.payload->>'countyCode', '') IS NULL AS statewide,
+       l.location_key IS NULL AND s.location_key IS NULL AS unresolved,
        ((r.payload->>'dateOfLoss')::timestamptz AT TIME ZONE 'UTC')::date AS loss_date,
        coalesce(r.payload->>'ratedFloodZone', r.payload->>'floodZoneCurrent') AS flood_zone,
        (r.payload->>'occupancyType')::smallint AS occupancy_type,
@@ -24,15 +26,17 @@ SELECT r.source_id, coalesce(l.location_key, s.location_key) AS location_key,
   LEFT JOIN core.dim_location l ON l.fips5 = r.payload->>'countyCode'
   LEFT JOIN _statewide s
          ON nullif(r.payload->>'countyCode', '') IS NULL AND s.state_code = r.payload->>'state'
+  LEFT JOIN core.dim_location u ON u.fips5 = '00000'
  WHERE r.dataset = 'NfipClaims';
 ANALYZE _claim;
 
 -- One match per distinct (county, loss date): DR preferred, then earliest declared.
--- Statewide claims are not matched: county '000' declarations include tribal areas.
+-- Statewide claims are not matched: county '000' declarations include tribal areas. Nor are
+-- claims at the Unknown member.
 CREATE TEMP TABLE _match ON COMMIT DROP AS
 SELECT DISTINCT ON (c.location_key, c.loss_date) c.location_key, c.loss_date, d.disaster_key
   FROM (SELECT DISTINCT location_key, loss_date FROM _claim
-         WHERE location_key IS NOT NULL AND NOT statewide) c
+         WHERE NOT statewide AND NOT unresolved) c
   JOIN (SELECT DISTINCT location_key, disaster_key FROM core.fct_disaster_area) a
     USING (location_key)
   JOIN core.dim_disaster d

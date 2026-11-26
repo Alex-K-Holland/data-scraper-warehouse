@@ -29,14 +29,14 @@ SELECT DISTINCT ON (f) f, left(f, 2), right(f, 3), st
 ON CONFLICT (fips5) DO NOTHING;
 
 -- State FIPS comes from rows already here (claims carry only the postal code). 'UN' and other
--- unknown codes have no mapping and stay without a location.
+-- unknown codes have no mapping; their claims go to the Unknown member '00000' (V004).
 INSERT INTO core.dim_location (fips5, state_fips, county_fips, state_code, county_name)
 SELECT m.state_fips || '000', m.state_fips, '000', m.state_code, 'Statewide'
   FROM (SELECT DISTINCT payload->>'state' AS st
           FROM staging.openfema_raw
          WHERE dataset = 'NfipClaims' AND nullif(payload->>'countyCode', '') IS NULL) c
   JOIN (SELECT DISTINCT ON (state_code) state_code, state_fips
-          FROM core.dim_location WHERE state_code IS NOT NULL
+          FROM core.dim_location WHERE state_code IS NOT NULL AND state_fips <> '00'
          GROUP BY 1, 2 ORDER BY state_code, count(*) DESC, state_fips) m
     ON m.state_code = c.st
 ON CONFLICT (fips5) DO NOTHING;
