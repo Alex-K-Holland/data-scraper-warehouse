@@ -31,7 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--full", action="store_true")
     mode.add_argument("--incremental", action="store_true", help="default")
     r.add_argument("--max-pages", type=_positive)
-    sub.add_parser("transform")
+    t = sub.add_parser("transform")
+    t.add_argument("--force", action="store_true",
+                   help="run even if no ingestion run changed staging since the last transform")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
@@ -41,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     # Connection comes from PG* env vars + ~/.pgpass; no credentials here.
     with psycopg.connect("", application_name="dw_etl") as conn:
         if args.cmd == "transform":
-            run_transforms(conn)
+            run_transforms(conn, force=args.force)
         else:
             ds = DATASETS[args.dataset]
             raw = os.environ.get("DW_RAW_DIR")
