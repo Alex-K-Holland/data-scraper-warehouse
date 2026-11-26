@@ -108,7 +108,16 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 > [!note] Backup path fixed and verified 2026-11-25
 > - `truenas-dw` is registered in Proxmox (type `nfs`, active).
 > - `findmnt` shows nfs4 from TrueNAS in both CTs; `postgres` can write to `/mnt/backups` and `etl` to `/mnt/raw`.
-> - Not yet checked: the first dump containing the OpenFEMA load (2026-11-26 06:00 UTC).
+> - The first dump containing the OpenFEMA load was test-restored on 2026-11-26 (below).
+
+**Restore test (2026-11-26):** `dw_2026-11-26.dump` (461 MiB, `-Fc`) was restored into a scratch database in CT 210 in **4m41s**: pg_restore exit 0, no errors or warnings, ~6.4 GB restored. Row counts matched `dw` exactly (no ETL runs had happened since the dump): `dim_date` 31,411; `dim_disaster` 5,288; `dim_location` 3,325; `fct_disaster_area` 70,607; `fct_nfip_claim` 2,731,064; `meta.etl_runs` 17; `staging.openfema_raw` 2,801,671. The scratch database was then dropped. To repeat it (in CT 210, as root):
+```bash
+su postgres -c "createdb dw_restore_test"
+time su postgres -c "pg_restore --no-owner -d dw_restore_test /mnt/backups/dw_YYYY-MM-DD.dump"
+# compare count(*) of core.* and meta.etl_runs against dw, then:
+su postgres -c "dropdb dw_restore_test"
+```
+Without `--exit-on-error`, pg_restore continues past errors and reports them at the end; this flag takes no argument.
 
 ## Access Control
 - On the flat LAN, OPNsense does **not** filter traffic between the workstation and the CTs. **`pg_hba.conf` is the primary control.**
