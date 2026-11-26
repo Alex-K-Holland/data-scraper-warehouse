@@ -83,6 +83,7 @@ Default privileges are set `FOR ROLE dw_owner`. New tables only get grants autom
 - `staging.openfema_raw` (V001): one row per `(dataset, source_id)`, JSONB payload + sha256 hash.
 - `staging.openfema_seen` (V002): ids read by an in-progress full load; emptied when it completes.
 - `core` (V001): `dim_date`, `dim_location`, `dim_disaster`, `fct_disaster_area`, `fct_nfip_claim`.
+  - `dim_location`: one row per `fips5`; county `000` = statewide (`is_statewide`). Built from declarations, counties seen only in claims, and statewide rows for states with county-less claims. `fct_nfip_claim.location_key` is null only for claims with an unknown state.
 - `mart` views (V002, SELECT to `analyst_ro`): `v_county_year_summary` (disasters by declaration year, claims by loss year), `v_disaster_claims`, `v_state_incident_types`. Views are DDL and live in migrations; `etl_writer` has no privileges on `mart`.
 - `meta.etl_runs`: `run_id` (identity), `source`, `started_at`, `finished_at`, `status` (`running|success|failed`), `rows_loaded`, `params` (jsonb), `error`.
 
@@ -140,9 +141,10 @@ Source details: [[scraping-targets]]. Package `src/dw_etl/`, deployed to `/opt/e
 - **`rows_loaded`** counts new or changed staging rows, not rows read (`params.records`).
 - **Declarations incremental:** `lastRefresh` > watermark minus 1 day.
 - **Claims incremental:** no per-record `lastRefresh`. If `lastDataSetRefresh` is not newer than the watermark, nothing is fetched; otherwise a full snapshot runs. The claims watermark holds `lastDataSetRefresh`.
-- **Snapshot pruning:** a completed full load **deletes** staging rows absent from the new snapshot (ids are reassigned on reload), and the transform then removes the matching facts. It fails without deleting if fewer than 99% of the catalog records were read, or if claims were reloaded mid-run; it refuses to prune if the new snapshot is under 95% the size of what it would delete.
+- **Snapshot pruning:** a completed full load **deletes** staging rows absent from the new snapshot (ids are reassigned on reload), and the transform then removes the matching facts. It fails without deleting if fewer than 99% of the catalog records were read, or if claims were reloaded mid-run; it refuses to prune (logs a warning, keeps all rows, sets `params.prune_refused`) if the new snapshot has fewer than 95% of the previous snapshot's rows. The previous size is `params.snapshot_rows` of the last successful full load that recorded one (refused loads do not record it); before any run recorded one, it is the staging rows that existed when the run started.
 - **Transform order:** `01_dim_location`, `02_dim_disaster`, `03_fct_disaster_area`, `04_fct_nfip_claim`. Each file is one idempotent transaction and only rewrites changed rows.
-- **Claim -> disaster match:** same county and loss date within the incident period (begin + 30 days if no end). DR preferred, then earliest declared. Statewide (`000`) declarations do not match county claims.
+- **Claim location:** `countyCode` (5-digit FIPS) when present. Claims with no county code go to the state's statewide `dim_location` row (`<state FIPS>000`), which `01_dim_location` creates if missing; state FIPS is looked up from existing `dim_location` rows by postal code. Claims with state `UN` (unknown, ~16k) have no location.
+- **Claim -> disaster match:** same county and loss date within the incident period (begin + 30 days if no end). DR preferred, then earliest declared. Statewide (`000`) declarations do not match county claims, and statewide claims (no county code) are not matched, since `000` declarations include tribal areas.
 
 **Scheduling (CT 220):** `dw-etl-daily.timer` at 03:30 container time (UTC) runs `infra/bin/dw-etl-daily.sh`. Units are in `infra/systemd/`; non-secret env is `/etc/dw-etl.env` (see `dw-etl.env.example`).
 
