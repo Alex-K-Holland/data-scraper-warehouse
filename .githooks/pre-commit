@@ -1,0 +1,9 @@
+#!/bin/sh
+# Secret scan of the STAGED changes with gitleaks (https://github.com/gitleaks/gitleaks, v8.19+).
+# Enable once per clone:  git config core.hooksPath .githooks
+# Fails closed: if gitleaks is missing the commit is blocked (see README -> Secret scanning).
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks not found on PATH; install it to commit (README -> Secret scanning)." >&2
+    exit 1
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner .

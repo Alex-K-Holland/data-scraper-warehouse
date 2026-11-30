@@ -54,12 +54,25 @@ See [`docs/architecture.md`](docs/architecture.md) for full details.
 
 ```
 docs/          technical documentation
-infra/         infrastructure config and scripts
+infra/         infrastructure config: homelab hosts, website Terraform (infra/aws/)
 migrations/    SQL migrations (each starts with SET ROLE dw_owner;)
 src/dw_etl/    Python ETL package
 tests/         pytest suite
+web/           public website (React SPA, in progress)
+analytics/     read-only analysis SQL and saved results
 ```
 
 ## Configuration
 
 Copy `.env.example` to `.env` and fill in connection settings. Passwords are never stored in the repo — the ETL reads them from `~/.pgpass`.
+
+## Secret scanning
+
+A versioned pre-commit hook (`.githooks/pre-commit`) runs [gitleaks](https://github.com/gitleaks/gitleaks) (v8.19+) on the **staged** changes and blocks the commit if it finds a secret (findings are redacted in the output). It fails closed: without `gitleaks` on `PATH` the commit is blocked too.
+
+```bash
+git config core.hooksPath .githooks   # once per clone
+gitleaks version                       # must be on PATH
+```
+
+Scan the whole history manually with `gitleaks git --redact .`. Bypassing the hook (`git commit --no-verify`) is for confirmed false positives only; prefer a `.gitleaksignore` entry with the finding's fingerprint.
