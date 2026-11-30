@@ -1,17 +1,40 @@
 -- V006__website_marts.sql
--- Website marts (Phase 2): materialized views over core, refreshed by the transform, plus two
--- plain views. Run as dw_migrator, same psql invocation as V001 (single transaction, -1). The MVs
--- are created WITH DATA, so applying this takes about as long as building them (~1 min on dw).
+-- Phase 2: split "outside" in the claim fact by whether a flood declaration was active elsewhere
+-- in the state (designation gaps), and add the website marts: materialized views over core,
+-- refreshed by the transform, plus two plain views.
+-- Run as dw_migrator, same psql invocation as V001 (single transaction, -1). The backfill updates
+-- every fct_nfip_claim row and the MVs are created WITH DATA: a few minutes on dw.
 --
--- * mv_outside_state_period    state x loss period (+ 'ALL' rollups), loss years 1986+: the
---                              headline (analytics/headline/01_outside_declared_by_state_period.sql)
---                              plus is_small_cell and paid sums.
+-- core.fct_nfip_claim:
+-- * match_status (NOT NULL), computed by 04_fct_nfip_claim (backfilled here with the same rule):
+--     matched                 disaster_key set: a flood-relevant DR/EM designating the claim's
+--                             county covers the loss date (V005 rule, unchanged).
+--     no_county               otherwise, if the location has no county (county_fips '000':
+--                             statewide row, or the Unknown member 00000). No state check.
+--     outside_state_declared  otherwise, if a flood-relevant DR/EM declared in the same state
+--                             (any designated area, statewide '000' included) has a window
+--                             begin .. coalesce(end, begin + 30) covering the loss date, inclusive.
+--                             Likely a designation gap, or a county that was not designated.
+--     outside_undeclared      otherwise.
+-- * state_disaster_key: that state declaration for outside_state_declared (else NULL), chosen
+--   with the county-match tiebreak: DR first, then earliest declared, then disaster number.
+--
+-- mart:
+-- * mv_outside_state_period    state x loss period (+ 'ALL' rollups), loss years 1986+. Upper
+--                              share = (outside_state_declared + outside_undeclared) /
+--                              (matched + both) = the original headline
+--                              (analytics/headline/01_outside_declared_by_state_period.sql);
+--                              lower share = outside_undeclared / same denominator.
 -- * mv_county_year_flood       county x year, all years (is_reliable_period = year >= 1986);
 --                              statewide/unknown locations (county '000') excluded.
 -- * mv_disaster_county_claims  disaster x county, matched claims only.
--- * mv_undeclared_flood_events county x loss date with >= 10 outside claims, and the nearest
---                              flood-relevant declaration in that county (gap logic as in
+-- * mv_undeclared_flood_events county x loss date with >= 10 outside claims (both outside
+--                              statuses, match_status column), the state declaration for
+--                              outside_state_declared, and the nearest flood-relevant declaration
+--                              designating the county (gap logic as in
 --                              analytics/headline/02_near_miss_sensitivity.sql).
+--                              Website default: match_status = 'outside_undeclared' AND
+--                              is_reliable_period.
 -- * v_disaster_claims          gains is_flood_relevant, flood_relevance_reason,
 --                              incident_begin_date, incident_end_date (appended).
 -- * v_data_freshness           last successful ingest / transform and record counts. It reads
@@ -19,16 +42,62 @@
 --                              to meta/staging) sees only these aggregates.
 -- * v_county_year_summary      DROPPED: superseded by mv_county_year_flood; nothing consumes it.
 --
--- Definitions: matched = fct_nfip_claim.disaster_key IS NOT NULL (flood-relevant DR/EM only,
--- V005); outside = not matched and the location has a county (county_fips <> '000');
--- no_county = county '000' (statewide) or the Unknown member 00000.
---
 -- Refresh: the transform's last step refreshes every MV in mart (CONCURRENTLY where it has a
 -- unique index; all four do) as etl_writer, which gets MAINTAIN (PG 17) on each MV and USAGE on
 -- mart, and nothing else there. The MVs stay owned by dw_owner.
+-- Deploy order: apply this BEFORE deploying the 04_fct_nfip_claim.sql that writes match_status
+-- (the old transform does not set it and would fail the NOT NULL). Then dw-etl transform --force:
+-- it should change no fct row (the backfill uses the same rule) and refreshes the MVs.
 
 SET ROLE dw_owner;
 
+-- ---------------------------------------------------------------------------
+-- core.fct_nfip_claim.match_status / state_disaster_key
+ALTER TABLE core.fct_nfip_claim
+    ADD COLUMN match_status       text,
+    ADD COLUMN state_disaster_key integer
+        CONSTRAINT fk_fnc_state_disaster REFERENCES core.dim_disaster (disaster_key);
+
+WITH c AS (
+    SELECT f.claim_key, f.disaster_key, l.county_fips, l.state_code, dt.full_date AS loss_date
+      FROM core.fct_nfip_claim f
+      JOIN core.dim_location l ON l.location_key = f.location_key
+      LEFT JOIN core.dim_date dt ON dt.date_key = f.loss_date_key
+), sm AS (
+    SELECT DISTINCT ON (o.state_code, o.loss_date) o.state_code, o.loss_date, d.disaster_key
+      FROM (SELECT DISTINCT state_code, loss_date FROM c
+             WHERE disaster_key IS NULL AND county_fips <> '000') o
+      JOIN core.dim_disaster d
+        ON d.is_flood_relevant
+       AND d.state_code = o.state_code
+       AND o.loss_date BETWEEN d.incident_begin_date
+                           AND coalesce(d.incident_end_date, d.incident_begin_date + 30)
+     ORDER BY o.state_code, o.loss_date, (d.declaration_type = 'DR') DESC, d.declaration_date,
+              d.disaster_number
+)
+UPDATE core.fct_nfip_claim f
+   SET match_status = CASE WHEN c.disaster_key IS NOT NULL THEN 'matched'
+                           WHEN c.county_fips = '000'      THEN 'no_county'
+                           WHEN sm.disaster_key IS NOT NULL THEN 'outside_state_declared'
+                           ELSE 'outside_undeclared' END,
+       state_disaster_key = CASE WHEN c.disaster_key IS NULL AND c.county_fips <> '000'
+                                 THEN sm.disaster_key END
+  FROM c
+  LEFT JOIN sm ON sm.state_code = c.state_code AND sm.loss_date = c.loss_date
+ WHERE f.claim_key = c.claim_key;
+
+ALTER TABLE core.fct_nfip_claim
+    ALTER COLUMN match_status SET NOT NULL,
+    ADD CONSTRAINT ck_fnc_match_status
+        CHECK (match_status IN ('matched', 'outside_state_declared', 'outside_undeclared',
+                                'no_county')),
+    ADD CONSTRAINT ck_fnc_matched_has_disaster
+        CHECK ((match_status = 'matched') = (disaster_key IS NOT NULL)),
+    ADD CONSTRAINT ck_fnc_state_disaster_only_state_declared
+        CHECK ((match_status = 'outside_state_declared') = (state_disaster_key IS NOT NULL));
+CREATE INDEX ix_fnc_state_disaster ON core.fct_nfip_claim (state_disaster_key);
+
+-- ---------------------------------------------------------------------------
 DROP VIEW mart.v_county_year_summary;
 
 -- ---------------------------------------------------------------------------
@@ -38,36 +107,45 @@ WITH c AS (
            CASE WHEN dt.year BETWEEN 1986 AND 1989 THEN '1986-89'
                 WHEN dt.year >= 2020              THEN '2020-26'
                 ELSE (dt.year / 10 * 10)::text || 's' END AS period,
-           CASE WHEN f.disaster_key IS NOT NULL THEN 'matched'
-                WHEN l.county_fips <> '000'     THEN 'outside'
-                ELSE 'no_county' END AS bucket,
-           f.total_paid
+           f.match_status AS s,
+           f.total_paid   AS paid
       FROM core.fct_nfip_claim f
       JOIN core.dim_location l ON l.location_key = f.location_key
       JOIN core.dim_date dt    ON dt.date_key = f.loss_date_key
      WHERE dt.year >= 1986
+), g AS (
+    SELECT coalesce(state_code, 'ALL') AS state,
+           coalesce(period, 'ALL')     AS period,
+           count(*)                                               AS claims,
+           count(*) FILTER (WHERE s = 'matched')                  AS matched,
+           count(*) FILTER (WHERE s = 'outside_state_declared')   AS outside_state_declared,
+           count(*) FILTER (WHERE s = 'outside_undeclared')       AS outside_undeclared,
+           count(*) FILTER (WHERE s = 'no_county')                AS no_county,
+           sum(paid)                                                           AS paid_total,
+           coalesce(sum(paid) FILTER (WHERE s = 'matched'), 0)                 AS paid_matched,
+           coalesce(sum(paid) FILTER (WHERE s = 'outside_state_declared'), 0)  AS paid_outside_state_declared,
+           coalesce(sum(paid) FILTER (WHERE s = 'outside_undeclared'), 0)      AS paid_outside_undeclared,
+           coalesce(sum(paid) FILTER (WHERE s = 'no_county'), 0)               AS paid_no_county
+      FROM c
+     GROUP BY GROUPING SETS ((state_code, period), (state_code), (period), ())
 )
-SELECT coalesce(state_code, 'ALL') AS state,
-       coalesce(period, 'ALL')     AS period,
-       count(*)                                        AS claims,
-       count(*) FILTER (WHERE bucket = 'matched')      AS matched,
-       count(*) FILTER (WHERE bucket = 'outside')      AS outside,
-       count(*) FILTER (WHERE bucket = 'no_county')    AS no_county,
-       round(100.0 * count(*) FILTER (WHERE bucket = 'outside')
-             / nullif(count(*) FILTER (WHERE bucket <> 'no_county'), 0), 1)        AS pct_outside_claims,
-       round(100.0 * sum(total_paid) FILTER (WHERE bucket = 'outside')
-             / nullif(sum(total_paid) FILTER (WHERE bucket <> 'no_county'), 0), 1) AS pct_outside_paid,
-       round(sum(total_paid) FILTER (WHERE bucket = 'outside') / 1e6, 1)           AS outside_paid_musd,
-       round(avg(total_paid) FILTER (WHERE bucket = 'matched'), 0)                 AS avg_paid_matched,
-       round(avg(total_paid) FILTER (WHERE bucket = 'outside'), 0)                 AS avg_paid_outside,
-       round(100.0 * count(*) FILTER (WHERE bucket = 'no_county') / nullif(count(*), 0), 1) AS pct_no_county,
-       count(*) < 100                                                              AS is_small_cell,
-       sum(total_paid)                                                             AS paid_total,
-       coalesce(sum(total_paid) FILTER (WHERE bucket = 'matched'), 0)              AS paid_matched,
-       coalesce(sum(total_paid) FILTER (WHERE bucket = 'outside'), 0)              AS paid_outside,
-       coalesce(sum(total_paid) FILTER (WHERE bucket = 'no_county'), 0)            AS paid_no_county
-  FROM c
- GROUP BY GROUPING SETS ((state_code, period), (state_code), (period), ());
+SELECT state, period, claims, matched, outside_state_declared, outside_undeclared, no_county,
+       round(100.0 * (outside_state_declared + outside_undeclared)
+             / nullif(claims - no_county, 0), 1)                                AS pct_outside_upper_claims,
+       round(100.0 * outside_undeclared / nullif(claims - no_county, 0), 1)     AS pct_outside_lower_claims,
+       round(100.0 * (paid_outside_state_declared + paid_outside_undeclared)
+             / nullif(paid_total - paid_no_county, 0), 1)                       AS pct_outside_upper_paid,
+       round(100.0 * paid_outside_undeclared
+             / nullif(paid_total - paid_no_county, 0), 1)                       AS pct_outside_lower_paid,
+       round(100.0 * no_county / nullif(claims, 0), 1)                          AS pct_no_county,
+       claims < 100                                                             AS is_small_cell,
+       paid_total, paid_matched, paid_outside_state_declared, paid_outside_undeclared,
+       paid_no_county,
+       round(paid_matched / nullif(matched, 0), 0)                              AS avg_paid_matched,
+       round(paid_outside_state_declared / nullif(outside_state_declared, 0), 0)
+                                                                                AS avg_paid_outside_state_declared,
+       round(paid_outside_undeclared / nullif(outside_undeclared, 0), 0)        AS avg_paid_outside_undeclared
+  FROM g;
 
 CREATE UNIQUE INDEX ux_mv_outside_state_period ON mart.mv_outside_state_period (state, period);
 
@@ -76,10 +154,16 @@ CREATE UNIQUE INDEX ux_mv_outside_state_period ON mart.mv_outside_state_period (
 CREATE MATERIALIZED VIEW mart.mv_county_year_flood AS
 WITH c AS (
     SELECT f.location_key, dt.year,
-           count(*)                                            AS claims,
-           count(*) FILTER (WHERE f.disaster_key IS NOT NULL)  AS matched,
-           sum(f.total_paid)                                   AS paid_total,
-           sum(f.total_paid) FILTER (WHERE f.disaster_key IS NOT NULL) AS paid_matched
+           count(*)                                                       AS claims,
+           count(*) FILTER (WHERE f.match_status = 'matched')             AS matched,
+           count(*) FILTER (WHERE f.match_status = 'outside_state_declared') AS outside_state_declared,
+           count(*) FILTER (WHERE f.match_status = 'outside_undeclared')  AS outside_undeclared,
+           sum(f.total_paid)                                              AS paid_total,
+           sum(f.total_paid) FILTER (WHERE f.match_status = 'matched')    AS paid_matched,
+           sum(f.total_paid) FILTER (WHERE f.match_status = 'outside_state_declared')
+                                                                          AS paid_outside_state_declared,
+           sum(f.total_paid) FILTER (WHERE f.match_status = 'outside_undeclared')
+                                                                          AS paid_outside_undeclared
       FROM core.fct_nfip_claim f
       JOIN core.dim_date dt ON dt.date_key = f.loss_date_key
      GROUP BY 1, 2
@@ -91,14 +175,16 @@ WITH c AS (
      GROUP BY 1, 2
 )
 SELECT l.fips5, l.state_code, l.county_name, year,
-       year >= 1986                                              AS is_reliable_period,
-       coalesce(c.claims, 0)                                     AS claims,
-       coalesce(c.matched, 0)                                    AS matched,
-       coalesce(c.claims - c.matched, 0)                         AS outside,
-       coalesce(c.paid_total, 0)                                 AS paid_total,
-       coalesce(c.paid_matched, 0)                               AS paid_matched,
-       coalesce(c.paid_total, 0) - coalesce(c.paid_matched, 0)   AS paid_outside,
-       coalesce(d.flood_declarations, 0)                         AS flood_declarations
+       year >= 1986                                  AS is_reliable_period,
+       coalesce(c.claims, 0)                         AS claims,
+       coalesce(c.matched, 0)                        AS matched,
+       coalesce(c.outside_state_declared, 0)         AS outside_state_declared,
+       coalesce(c.outside_undeclared, 0)             AS outside_undeclared,
+       coalesce(c.paid_total, 0)                     AS paid_total,
+       coalesce(c.paid_matched, 0)                   AS paid_matched,
+       coalesce(c.paid_outside_state_declared, 0)    AS paid_outside_state_declared,
+       coalesce(c.paid_outside_undeclared, 0)        AS paid_outside_undeclared,
+       coalesce(d.flood_declarations, 0)             AS flood_declarations
   FROM c FULL JOIN d USING (location_key, year)
   JOIN core.dim_location l USING (location_key)
  WHERE l.county_fips <> '000';
@@ -122,30 +208,37 @@ CREATE INDEX ix_mv_disaster_county_claims_fips5 ON mart.mv_disaster_county_claim
 CREATE INDEX ix_mv_disaster_county_claims_state ON mart.mv_disaster_county_claims (state_code);
 
 -- ---------------------------------------------------------------------------
--- Nearest = smallest gap in days to a flood-relevant window (begin .. coalesce(end, begin + 30))
+-- Both outside statuses; one status per (county, loss date) since the county match depends on
+-- (county, date) and the state check on (state, date). Website default:
+-- match_status = 'outside_undeclared' AND is_reliable_period.
+-- state_*: the state declaration active on the loss date (outside_state_declared only).
+-- nearest_*: smallest gap in days to a flood-relevant window (begin .. coalesce(end, begin + 30))
 -- designated for the county, before or after; ties: DR, then earliest declared, then number.
 -- NULL when no flood-relevant declaration ever designated the county.
 CREATE MATERIALIZED VIEW mart.mv_undeclared_flood_events AS
 WITH ev AS (
-    SELECT f.location_key, dt.full_date AS loss_date, dt.year,
-           count(*) AS claims, sum(f.total_paid) AS paid
+    SELECT f.location_key, dt.full_date AS loss_date, dt.year, f.match_status,
+           f.state_disaster_key, count(*) AS claims, sum(f.total_paid) AS paid
       FROM core.fct_nfip_claim f
-      JOIN core.dim_location l ON l.location_key = f.location_key
-      JOIN core.dim_date dt    ON dt.date_key = f.loss_date_key
-     WHERE f.disaster_key IS NULL AND l.county_fips <> '000'
-     GROUP BY 1, 2, 3
+      JOIN core.dim_date dt ON dt.date_key = f.loss_date_key
+     WHERE f.match_status IN ('outside_state_declared', 'outside_undeclared')
+     GROUP BY 1, 2, 3, 4, 5
     HAVING count(*) >= 10
 )
 SELECT l.fips5, l.state_code, l.county_name, ev.loss_date,
        ev.year                         AS loss_year,
        ev.year >= 1986                 AS is_reliable_period,
+       ev.match_status,
        ev.claims, ev.paid,
        round(ev.paid / ev.claims, 2)   AS avg_paid,
+       sd.disaster_number              AS state_disaster_number,
+       sd.title                        AS state_disaster_title,
        n.disaster_number               AS nearest_disaster_number,
        n.title                         AS nearest_title,
        n.gap_days
   FROM ev
   JOIN core.dim_location l ON l.location_key = ev.location_key
+  LEFT JOIN core.dim_disaster sd ON sd.disaster_key = ev.state_disaster_key
   LEFT JOIN LATERAL (
       SELECT d.disaster_number, d.title,
              greatest(d.incident_begin_date - ev.loss_date,
@@ -162,6 +255,8 @@ CREATE INDEX ix_mv_undeclared_flood_events_state ON mart.mv_undeclared_flood_eve
 CREATE INDEX ix_mv_undeclared_flood_events_year  ON mart.mv_undeclared_flood_events (loss_year);
 CREATE INDEX ix_mv_undeclared_flood_events_decl
     ON mart.mv_undeclared_flood_events (nearest_disaster_number);
+CREATE INDEX ix_mv_undeclared_flood_events_state_decl
+    ON mart.mv_undeclared_flood_events (state_disaster_number);
 
 -- ---------------------------------------------------------------------------
 -- Same view with four columns appended (CREATE OR REPLACE keeps the existing ones and grants).

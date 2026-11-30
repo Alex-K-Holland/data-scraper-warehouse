@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -119,6 +120,10 @@ CLAIMS = [
     *[claim(f"c-event-{i}", "009", "2020-06-20") for i in range(10)],
     {**claim("c-statewide", "001", "2020-05-16"), "countyCode": None},
     claim("c-pre-1986", "001", "1985-07-01"),
+    # Designation gap (Orleans 1995 style): county 017 is in no declaration, but FL flood DRs
+    # are active on the loss date -> outside_state_declared, state declaration 4500 (DR, then
+    # earliest declared, then number; the earlier COVID DR is not flood-relevant).
+    *[claim(f"c-orleans-{i}", "017", "2020-05-16") for i in range(10)],
 ]
 HEADLINE_SQL = (Path(__file__).parents[1] / "analytics" / "headline"
                 / "01_outside_declared_by_state_period.sql").read_text()
@@ -240,6 +245,59 @@ def test_unknown_incident_type_fails_loudly(db):
             conn.execute("DELETE FROM staging.openfema_raw WHERE source_id LIKE 'decl-4999-%'")
 
 
+def status(dsn, source_id):
+    with psycopg.connect(dsn) as conn:
+        return conn.execute(
+            "SELECT f.match_status, d.disaster_number FROM core.fct_nfip_claim f"
+            " LEFT JOIN core.dim_disaster d ON d.disaster_key = f.state_disaster_key"
+            " WHERE f.source_id = %s", (source_id,)).fetchone()
+
+
+def test_designation_gap_is_outside_state_declared(db):
+    # County 017 is in no declaration; FL flood DRs 4500/4501/4504/4505 and EM 4503 cover the
+    # date; 4500 wins the tiebreak (the earlier-declared COVID DR is not flood-relevant).
+    assert status(db, "c-orleans-0") == ("outside_state_declared", 4500)
+    # Designated county, but only for a non-flood declaration: same state check.
+    assert status(db, "c-damage") == ("outside_state_declared", 4500)
+
+
+def test_no_state_declaration_is_outside_undeclared(db):
+    assert status(db, "c-begin-plus-31") == ("outside_undeclared", None)  # day after EM window
+    assert status(db, "c-pre-1986") == ("outside_undeclared", None)
+
+
+def test_match_status_of_matched_and_no_county(db):
+    assert status(db, "c-covid-vs-flood") == ("matched", None)
+    assert status(db, "c-statewide") == ("no_county", None)
+
+
+def test_match_status_counts_sum_to_rows_and_matched_unchanged(db):
+    (n, nm, by_status), = rows(
+        db, "SELECT count(*), count(disaster_key),"
+            " (SELECT jsonb_object_agg(match_status, n) FROM (SELECT match_status, count(*) n"
+            "   FROM core.fct_nfip_claim GROUP BY 1) s) FROM core.fct_nfip_claim")
+    assert sum(by_status.values()) == n == len(CLAIMS)
+    assert by_status == {"matched": nm, "no_county": 1, "outside_state_declared": 12,
+                         "outside_undeclared": 12}
+    assert nm == 5
+
+
+def test_v006_backfill_agrees_with_transform(db):
+    # V006 backfills match_status on existing rows with its own UPDATE (the migration runs on
+    # empty tables here); re-running it on transformed data must change nothing.
+    v006 = next(m for m in MIGRATIONS if m.name.startswith("V006")).read_text()
+    start = v006.index("WITH c AS (\n    SELECT f.claim_key")
+    backfill = v006[start:v006.index(" WHERE f.claim_key = c.claim_key;", start)] + \
+        " WHERE f.claim_key = c.claim_key"
+    snapshot = ("SELECT claim_key, match_status, state_disaster_key FROM core.fct_nfip_claim"
+                " ORDER BY claim_key")
+    with psycopg.connect(db) as conn:
+        before = conn.execute(snapshot).fetchall()
+        assert conn.execute(backfill).rowcount == len(before)
+        assert conn.execute(snapshot).fetchall() == before
+        conn.rollback()
+
+
 # ---------------------------------------------------------------------------------------------
 # Website marts (V006)
 
@@ -250,11 +308,21 @@ def rows(dsn, sql, params=None, role=None):
         return conn.execute(sql, params).fetchall()
 
 
-def test_mv_outside_state_period_equals_headline_query(db):
-    cols = ("state, period, claims, matched, outside, no_county, pct_outside_claims, "
-            "pct_outside_paid, outside_paid_musd, avg_paid_matched, avg_paid_outside, pct_no_county")
-    assert sorted(rows(db, f"SELECT {cols} FROM mart.mv_outside_state_period")) == \
-        sorted(rows(db, HEADLINE_SQL))
+def test_mv_outside_state_period_upper_equals_headline_query(db):
+    # The upper bound (both outside statuses) is the original headline query, row for row.
+    mv = rows(db, """
+        SELECT state, period, claims, matched, outside_state_declared + outside_undeclared,
+               no_county, pct_outside_upper_claims, pct_outside_upper_paid,
+               round((paid_outside_state_declared + paid_outside_undeclared) / 1e6, 1),
+               avg_paid_matched,
+               round((paid_outside_state_declared + paid_outside_undeclared)
+                     / nullif(outside_state_declared + outside_undeclared, 0), 0),
+               pct_no_county
+          FROM mart.mv_outside_state_period""")
+    assert sorted(mv) == sorted(rows(db, HEADLINE_SQL))
+
+
+def test_mv_outside_state_period_split_and_reconciles(db):
     (all_claims, all_paid, small), = rows(
         db, "SELECT claims, paid_total, is_small_cell FROM mart.mv_outside_state_period"
             " WHERE state = 'ALL' AND period = 'ALL'")
@@ -264,14 +332,21 @@ def test_mv_outside_state_period_equals_headline_query(db):
     (n, paid), = rows(db, "SELECT count(*), sum(total_paid) FROM core.fct_nfip_claim")
     assert pre_claims == 1 and (all_claims + pre_claims, all_paid + pre_paid) == (n, paid)
     assert small  # synthetic data: fewer than 100 claims
-    assert rows(db, "SELECT matched, outside, no_county FROM mart.mv_outside_state_period"
-                    " WHERE state = 'FL' AND period = '2020-26'") == [(5, 13, 1)]
+    # 2020: matched 5; state-declared: c-damage, c-fm-fire, 10 x c-orleans; undeclared:
+    # c-begin-plus-31 + 10 x c-event; no_county: c-statewide.
+    assert rows(db, "SELECT matched, outside_state_declared, outside_undeclared, no_county,"
+                    " pct_outside_upper_claims, pct_outside_lower_claims,"
+                    " paid_outside_state_declared, paid_outside_undeclared"
+                    " FROM mart.mv_outside_state_period WHERE state = 'FL' AND period = '2020-26'"
+                    ) == [(5, 12, 11, 1, Decimal("82.1"), Decimal("39.3"), 12000, 11000)]
 
 
 def test_mv_county_year_flood_reconciles(db):
-    (claims, matched, outside, paid, pm, po), = rows(
-        db, "SELECT sum(claims), sum(matched), sum(outside), sum(paid_total), sum(paid_matched),"
-            " sum(paid_outside) FROM mart.mv_county_year_flood")
+    (claims, matched, osd, ou, paid, pm, posd, pou), = rows(
+        db, "SELECT sum(claims), sum(matched), sum(outside_state_declared),"
+            " sum(outside_undeclared), sum(paid_total), sum(paid_matched),"
+            " sum(paid_outside_state_declared), sum(paid_outside_undeclared)"
+            " FROM mart.mv_county_year_flood")
     (n, nm, total, no_county_n, no_county_paid), = rows(
         db, "SELECT count(*), count(disaster_key), sum(total_paid),"
             " count(*) FILTER (WHERE l.county_fips = '000'),"
@@ -279,13 +354,17 @@ def test_mv_county_year_flood_reconciles(db):
             " FROM core.fct_nfip_claim f JOIN core.dim_location l USING (location_key)")
     assert no_county_n == 1
     assert (claims + no_county_n, paid + no_county_paid) == (n, total)
-    assert (matched, outside, pm + po) == (nm, claims - nm, paid)
+    assert (matched, matched + osd + ou, pm + posd + pou) == (nm, claims, paid)
     flood_decls = dict(rows(db, "SELECT fips5, flood_declarations FROM mart.mv_county_year_flood"
                                 " WHERE year = 2020"))
     # 001: flood DR only (COVID DR not counted); 003: title-only; 005: tornado damage, not flood.
     assert (flood_decls["12001"], flood_decls["12003"], flood_decls["12005"]) == (1, 1, 0)
-    assert rows(db, "SELECT is_reliable_period, claims, outside FROM mart.mv_county_year_flood"
-                    " WHERE fips5 = '12001' AND year = 1985") == [(False, 1, 1)]
+    assert rows(db, "SELECT is_reliable_period, claims, outside_state_declared, outside_undeclared"
+                    " FROM mart.mv_county_year_flood WHERE fips5 = '12001' AND year = 1985"
+                    ) == [(False, 1, 0, 1)]
+    assert rows(db, "SELECT outside_state_declared, outside_undeclared"
+                    " FROM mart.mv_county_year_flood WHERE fips5 = '12017' AND year = 2020"
+                    ) == [(10, 0)]
 
 
 def test_mv_disaster_county_claims_reconciles(db):
@@ -297,9 +376,11 @@ def test_mv_disaster_county_claims_reconciles(db):
 
 
 def test_mv_undeclared_flood_events(db):
-    assert rows(db, "SELECT fips5, loss_date::text, claims, paid, nearest_disaster_number,"
-                    " gap_days, is_reliable_period FROM mart.mv_undeclared_flood_events") == \
-        [("12009", "2020-06-20", 10, 10000, 4503, 6, True)]
+    assert rows(db, "SELECT fips5, loss_date::text, match_status, claims, paid,"
+                    " state_disaster_number, nearest_disaster_number, gap_days, is_reliable_period"
+                    " FROM mart.mv_undeclared_flood_events ORDER BY fips5") == [
+        ("12009", "2020-06-20", "outside_undeclared", 10, 10000, None, 4503, 6, True),
+        ("12017", "2020-05-16", "outside_state_declared", 10, 10000, 4500, None, None, True)]
 
 
 def test_v_disaster_claims_has_flood_columns(db):
