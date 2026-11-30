@@ -26,3 +26,18 @@ raw/
 .vscode/
 .idea/
 .DS_Store
+
+# Terraform (infra/aws): no state, plans, provider caches or real variable files
+.terraform/
+.terraform.tfstate.lock.info
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+crash.log
+
+# Web app (web/)
+node_modules/
+web/dist/
