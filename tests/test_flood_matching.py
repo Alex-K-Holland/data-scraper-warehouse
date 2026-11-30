@@ -105,6 +105,15 @@ DECLARATIONS = [
     # county 015: plural "levees" qualifies.
     decl(4505, "DR", "Tornado", "TORNADOES AND FAILED LEVEES", "015", "2020-06-01",
          "2020-05-15", "2020-05-20"),
+    # V007: Katrina. The DR designates county 021; the host-state evacuation EM (typed Hurricane)
+    # designates county 019 and must never match or act as the state declaration.
+    decl(1602, "DR", "Hurricane", "HURRICANE KATRINA", "021", "2005-08-28", "2005-08-24",
+         "2005-09-05"),
+    decl(3220, "EM", "Hurricane", "HURRICANE KATRINA EVACUATION", "019", "2005-09-05",
+         "2005-08-29", "2005-10-01"),
+    # V007: designation gap. County 025 (>= 1,000 claims) is first designated in 2000, so
+    # 1978-01-01 .. 2000-06-01 is a gap (Orleans 1978-1998 style).
+    decl(1306, "DR", "Flood", "FLOODING", "025", "2000-06-01", "2000-05-20", "2000-05-25"),
 ]
 CLAIMS = [
     claim("c-covid-vs-flood", "001", "2020-05-16"),
@@ -124,6 +133,13 @@ CLAIMS = [
     # are active on the loss date -> outside_state_declared, state declaration 4500 (DR, then
     # earliest declared, then number; the earlier COVID DR is not flood-relevant).
     *[claim(f"c-orleans-{i}", "017", "2020-05-16") for i in range(10)],
+    # Previously matched to the evacuation EM (only declaration designating 019); the Katrina DR
+    # is active in FL -> outside_state_declared via 1602.
+    claim("c-evac-katrina", "019", "2005-08-30"),
+    # Only the evacuation EM is active in FL on this date -> outside_undeclared.
+    claim("c-evac-only", "023", "2005-09-20"),
+    # 1,000 outside claims inside county 025's designation gap (Orleans 1990-05-13 style).
+    *[claim(f"c-gap-{i}", "025", "1990-05-13") for i in range(1000)],
 ]
 HEADLINE_SQL = (Path(__file__).parents[1] / "analytics" / "headline"
                 / "01_outside_declared_by_state_period.sql").read_text()
@@ -277,8 +293,8 @@ def test_match_status_counts_sum_to_rows_and_matched_unchanged(db):
             " (SELECT jsonb_object_agg(match_status, n) FROM (SELECT match_status, count(*) n"
             "   FROM core.fct_nfip_claim GROUP BY 1) s) FROM core.fct_nfip_claim")
     assert sum(by_status.values()) == n == len(CLAIMS)
-    assert by_status == {"matched": nm, "no_county": 1, "outside_state_declared": 12,
-                         "outside_undeclared": 12}
+    assert by_status == {"matched": nm, "no_county": 1, "outside_state_declared": 13,
+                         "outside_undeclared": 1013}
     assert nm == 5
 
 
@@ -345,7 +361,9 @@ def test_mv_outside_state_period_split_and_reconciles(db):
             " JOIN core.dim_date dt ON dt.date_key = f.loss_date_key WHERE dt.year < 1986")
     (n, paid), = rows(db, "SELECT count(*), sum(total_paid) FROM core.fct_nfip_claim")
     assert pre_claims == 1 and (all_claims + pre_claims, all_paid + pre_paid) == (n, paid)
-    assert small  # synthetic data: fewer than 100 claims
+    assert not small  # 1,000+ claims (the designation-gap claims)
+    assert rows(db, "SELECT is_small_cell FROM mart.mv_outside_state_period"
+                    " WHERE state = 'FL' AND period = '2020-26'") == [(True,)]
     # 2020: matched 5; state-declared: c-damage, c-fm-fire, 10 x c-orleans; undeclared:
     # c-begin-plus-31 + 10 x c-event; no_county: c-statewide.
     assert rows(db, "SELECT matched, outside_state_declared, outside_undeclared, no_county,"
@@ -391,10 +409,41 @@ def test_mv_disaster_county_claims_reconciles(db):
 
 def test_mv_undeclared_flood_events(db):
     assert rows(db, "SELECT fips5, loss_date::text, match_status, claims, paid,"
-                    " state_disaster_number, nearest_disaster_number, gap_days, is_reliable_period"
-                    " FROM mart.mv_undeclared_flood_events ORDER BY fips5") == [
-        ("12009", "2020-06-20", "outside_undeclared", 10, 10000, None, 4503, 6, True),
-        ("12017", "2020-05-16", "outside_state_declared", 10, 10000, 4500, None, None, True)]
+                    " state_disaster_number, nearest_disaster_number, gap_days, is_reliable_period,"
+                    " in_designation_gap FROM mart.mv_undeclared_flood_events ORDER BY fips5") == [
+        ("12009", "2020-06-20", "outside_undeclared", 10, 10000, None, 4503, 6, True, False),
+        ("12017", "2020-05-16", "outside_state_declared", 10, 10000, 4500, None, None, True,
+         False),
+        ("12025", "1990-05-13", "outside_undeclared", 1000, 1000000, None, 1306, 3660, True,
+         True)]
+
+
+# ---------------------------------------------------------------------------------------------
+# V007: evacuation exclusion, designation gaps
+
+def test_evacuation_em_is_excluded_and_never_matches(db):
+    assert relevance(db, 3220) == (False, "excluded_title")
+    assert relevance(db, 1602) == (True, "incident_type")
+    assert rows(db, "SELECT count(*) FROM core.fct_nfip_claim f JOIN core.dim_disaster d"
+                    " ON d.disaster_key IN (f.disaster_key, f.state_disaster_key)"
+                    " WHERE d.disaster_number = 3220") == [(0,)]
+
+
+def test_claim_in_evacuation_only_county_falls_back_to_state_dr(db):
+    assert status(db, "c-evac-katrina") == ("outside_state_declared", 1602)
+
+
+def test_evacuation_em_is_not_a_state_declaration(db):
+    assert status(db, "c-evac-only") == ("outside_undeclared", None)
+
+
+def test_designation_gap_view_and_flags(db):
+    assert rows(db, "SELECT fips5, gap_start::text, gap_end::text, claims_all_years"
+                    " FROM mart.v_designation_gaps WHERE NOT open_ended", role="analyst_ro") == \
+        [("12025", "1978-01-01", "2000-06-01", 1000)]
+    flags = dict(rows(db, "SELECT fips5 || ':' || year, in_designation_gap"
+                          " FROM mart.mv_county_year_flood"))
+    assert (flags["12025:1990"], flags["12001:2020"], flags["12009:2020"]) == (True, False, False)
 
 
 def test_v_disaster_claims_has_flood_columns(db):
@@ -416,7 +465,7 @@ def test_analyst_ro_reads_every_mart_object(db):
     names = [r[0] for r in rows(db, "SELECT c.relname FROM pg_class c JOIN pg_namespace n"
                                     " ON n.oid = c.relnamespace WHERE n.nspname = 'mart'"
                                     " AND c.relkind IN ('r', 'v', 'm')")]
-    assert "v_county_year_summary" not in names and len(names) == 7
+    assert "v_county_year_summary" not in names and len(names) == 8
     for name in names:
         rows(db, f"SELECT * FROM mart.{name} LIMIT 1", role="analyst_ro")
 

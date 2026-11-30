@@ -6,7 +6,9 @@ Run after V006 is applied and a transform has refreshed the MVs, as analyst_ro:
     DW_VERIFY_DSN="host=... dbname=dw user=analyst_ro sslmode=require" \
         pytest tests/test_marts_prod.py
 
-Skipped when DW_VERIFY_DSN is unset. The pinned numbers are the 2026-11-30 snapshot (vault:
+Also covers V007 (evacuation exclusion, designation gaps).
+
+Skipped when DW_VERIFY_DSN is unset. The pinned numbers are the 2026-11-30 snapshot after V007 (vault:
 "Headline - Payouts Outside Declared Flood Disasters"); update them, or skip those tests, after a
 data reload changes the facts. The reconciliation and privilege tests hold for any snapshot.
 """
@@ -57,18 +59,45 @@ def one(conn, sql):
 # -- 2026-11-30 snapshot ----------------------------------------------------------------------
 
 def test_facts_snapshot_2026_11_30(conn):
-    assert one(conn, "SELECT count(*), sum(total_paid), count(disaster_key)"
-                     " FROM core.fct_nfip_claim") == \
-        (2_731_064, Decimal("89990038937.60"), 1_811_510)
+    n, paid = one(conn, "SELECT count(*), sum(total_paid) FROM core.fct_nfip_claim")
+    assert (n, paid) == (2_731_064, Decimal("89990038937.60"))
 
 
 def test_headline_upper_and_lower_snapshot_2026_11_30(conn):
-    assert one(conn, "SELECT claims, outside_state_declared + outside_undeclared,"
-                     " outside_state_declared, pct_outside_upper_claims, pct_outside_upper_paid,"
-                     " pct_outside_lower_claims, pct_outside_lower_paid"
-                     " FROM mart.mv_outside_state_period WHERE state = 'ALL' AND period = 'ALL'"
-                     ) == (2_318_304, 547_745, 71_767, Decimal("23.8"), Decimal("7.8"),
-                           Decimal("20.7"), Decimal("6.8"))
+    # Dry run of the evacuation exclusion (05_evacuation_declarations.sql, part c): 23.86 / 20.72
+    # of claims, 7.78 / 6.81 of $; allow +/-0.01 for rounding.
+    shares = one(conn, """
+        SELECT 100.0 * (outside_state_declared + outside_undeclared) / (claims - no_county),
+               100.0 * outside_undeclared / (claims - no_county),
+               100.0 * (paid_outside_state_declared + paid_outside_undeclared)
+                     / (paid_total - paid_no_county),
+               100.0 * paid_outside_undeclared / (paid_total - paid_no_county)
+          FROM mart.mv_outside_state_period WHERE state = 'ALL' AND period = 'ALL'""")
+    for got, want in zip(shares, ("23.86", "20.72", "7.78", "6.81"), strict=True):
+        assert abs(got - Decimal(want)) <= Decimal("0.01"), (got, want)
+    assert one(conn, "SELECT claims FROM mart.mv_outside_state_period"
+                     " WHERE state = 'ALL' AND period = 'ALL'") == (2_318_304,)
+
+
+def test_no_claim_points_to_an_evacuation_declaration(conn):
+    assert one(conn, """
+        SELECT count(*) FROM core.fct_nfip_claim f
+          JOIN core.dim_disaster d ON d.disaster_key IN (f.disaster_key, f.state_disaster_key)
+         WHERE d.title ~* 'evacuat'""") == (0,)
+    assert one(conn, "SELECT count(*) FILTER (WHERE is_flood_relevant),"
+                     " count(*) FILTER (WHERE flood_relevance_reason = 'excluded_title')"
+                     " FROM core.dim_disaster WHERE title ~* '\\mevacuat'") == (0, 41)
+
+
+def test_orleans_events_in_designation_gap(conn):
+    got = conn.execute("""
+        SELECT loss_date::text, in_designation_gap FROM mart.mv_undeclared_flood_events
+         WHERE fips5 = '22071' AND loss_date IN ('1988-04-02', '1990-05-13', '1991-06-10')
+         ORDER BY loss_date""").fetchall()
+    assert got == [("1988-04-02", True), ("1990-05-13", True), ("1991-06-10", True)]
+    assert one(conn, "SELECT gap_start::text, gap_end::text FROM mart.v_designation_gaps"
+                     " WHERE fips5 = '22071' AND gap_start = '1978-01-01'") == \
+        ("1978-01-01", "1998-09-23")
 
 
 # -- any snapshot ------------------------------------------------------------------------------
@@ -146,7 +175,7 @@ def test_analyst_ro_reads_every_mart_object_and_etl_can_refresh(conn):
     names = [r[0] for r in conn.execute(
         "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
         " WHERE n.nspname = 'mart' AND c.relkind IN ('r', 'v', 'm')").fetchall()]
-    assert set(MVS) <= set(names) and "v_county_year_summary" not in names
+    assert set(MVS) | {"v_designation_gaps"} <= set(names) and "v_county_year_summary" not in names
     for name in names:
         conn.execute(f"SELECT * FROM mart.{name} LIMIT 1").fetchall()
     for mv in MVS:

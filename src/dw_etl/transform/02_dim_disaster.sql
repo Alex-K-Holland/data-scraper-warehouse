@@ -18,6 +18,9 @@ END $$;
 -- Flood-relevant: DR or EM, and the incident type is flagged in core.ref_incident_type
 -- ('incident_type') or the title names a flood hazard ('title'). \m \M are word boundaries, so
 -- "dam" does not match "damage".
+-- Exclusion (V007), overriding both inclusions: a title matching \mevacuat (host-state evacuation
+-- declarations such as "HURRICANE KATRINA EVACUATION") is NOT flood-relevant; the reason is
+-- recorded as 'excluded_title' when the declaration would otherwise have qualified.
 WITH d AS (
     SELECT (payload->>'disasterNumber')::int AS num, payload AS p
       FROM staging.openfema_raw WHERE dataset = 'DisasterDeclarationsSummaries'
@@ -36,7 +39,7 @@ INSERT INTO core.dim_disaster AS t (disaster_number, declaration_string, declara
     incident_end_date, closeout_date, is_flood_relevant, flood_relevance_reason)
 SELECT num, p->>'femaDeclarationString', p->>'declarationType', p->>'incidentType',
        p->>'declarationTitle', p->>'state', declared, began, ended, closed,
-       fr.reason IS NOT NULL, fr.reason
+       coalesce(fr.reason IN ('incident_type', 'title'), false), fr.reason
   FROM head JOIN dates USING (num)
   LEFT JOIN core.ref_incident_type r ON r.incident_type = p->>'incidentType'
  CROSS JOIN LATERAL (SELECT CASE
@@ -47,6 +50,11 @@ SELECT num, p->>'femaDeclarationString', p->>'declarationType', p->>'incidentTyp
                                            '|tsunami|tidal|seismic (sea )?waves?|ice jams?'
                                            '|snow ?melt|coastal storms?|typhoons?|hurricanes?'
                                            '|tropical storms?)\M') THEN 'title'
+       END AS included) inc
+ CROSS JOIN LATERAL (SELECT CASE
+           WHEN inc.included IS NOT NULL AND p->>'declarationTitle' ~* '\mevacuat'
+                THEN 'excluded_title'
+           ELSE inc.included
        END AS reason) fr
 ON CONFLICT (disaster_number) DO UPDATE SET
     declaration_string = excluded.declaration_string, declaration_type = excluded.declaration_type,
