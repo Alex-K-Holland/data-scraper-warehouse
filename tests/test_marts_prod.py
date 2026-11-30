@@ -36,6 +36,20 @@ def conn():
         yield c
 
 
+def zero_outside_as_null(rows):
+    """Cells with no outside claims: the headline query gives NULL outside $ (a sum over no rows)
+    where the MV gives 0 (decided 2026-11-30: 0% is the right share when nothing is outside).
+    Treat the two as equal there; every other value must match exactly."""
+    out = []
+    for r in rows:
+        r = list(r)
+        if r[4] == 0:                       # outside claims
+            for i in (7, 8):                # pct_outside_paid, outside_paid_musd
+                r[i] = r[i] or None
+        out.append(tuple(r))
+    return out
+
+
 def one(conn, sql):
     return conn.execute(sql).fetchone()
 
@@ -81,7 +95,8 @@ def test_upper_bound_equals_headline_query(conn):
                pct_no_county
           FROM mart.mv_outside_state_period""").fetchall()
     live = conn.execute(HEADLINE_SQL).fetchall()
-    assert sorted(mv, key=lambda r: r[:2]) == sorted(live, key=lambda r: r[:2])
+    assert sorted(zero_outside_as_null(mv), key=lambda r: r[:2]) == \
+        sorted(zero_outside_as_null(live), key=lambda r: r[:2])
 
 
 def test_mvs_reconcile_to_facts(conn):
