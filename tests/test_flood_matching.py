@@ -97,6 +97,12 @@ DECLARATIONS = [
          "2020-05-20"),
     # county 009: no end date -> window is begin + 30 days, inclusive.
     decl(4503, "EM", "Hurricane", "HURRICANE X", "009", "2020-06-01", "2020-05-15", None),
+    # county 013: "SEISMIC SEA WAVE" (a 1964 tsunami title) qualifies, incident type Other.
+    decl(4504, "DR", "Other", "SEISMIC SEA WAVE", "013", "2020-06-01", "2020-05-15",
+         "2020-05-20"),
+    # county 015: plural "levees" qualifies.
+    decl(4505, "DR", "Tornado", "TORNADOES AND FAILED LEVEES", "015", "2020-06-01",
+         "2020-05-15", "2020-05-20"),
 ]
 CLAIMS = [
     claim("c-covid-vs-flood", "001", "2020-05-16"),
@@ -105,6 +111,8 @@ CLAIMS = [
     claim("c-fm-fire", "007", "2020-05-16"),
     claim("c-begin-plus-30", "009", "2020-06-14"),   # 2020-05-15 + 30
     claim("c-begin-plus-31", "009", "2020-06-15"),
+    claim("c-seismic-sea-wave", "013", "2020-05-16"),
+    claim("c-levees", "015", "2020-05-16"),
 ]
 
 
@@ -176,6 +184,12 @@ def test_flood_dr_wins_over_earlier_covid_dr(db):
 def test_title_only_declaration_matches(db):
     assert relevance(db, 4501) == (True, "title")
     assert matched(db, "c-title-only") == 4501
+
+
+@pytest.mark.parametrize("num,claim_id", [(4504, "c-seismic-sea-wave"), (4505, "c-levees")])
+def test_extended_title_terms_match(db, num, claim_id):
+    assert relevance(db, num) == (True, "title")
+    assert matched(db, claim_id) == num
 
 
 def test_dam_does_not_match_damage(db):

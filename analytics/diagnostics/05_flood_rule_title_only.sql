@@ -4,13 +4,15 @@
 --          win under the new rule (flood-relevant candidates only, then DR / earliest declared /
 --          disaster_number, as in 04_fct_nfip_claim.sql) and the claims it merely covers.
 -- Date:    2026-11-30 (Phase 2 flood-relevant matching fix; read-only, run as analyst_ro)
+--          Regex extended 2026-11-30: levees?, seismic (sea )?waves?, ice jams?, snow ?melt,
+--          coastal storms?, typhoons?, hurricanes?, tropical storms?
 -- Run with: SET work_mem = '256MB';
 WITH fr AS (
   SELECT d.*,
          CASE WHEN d.incident_type IN ('Flood','Hurricane','Severe Storm','Coastal Storm',
                     'Tropical Storm','Tropical Depression','Typhoon','Dam/Levee Break',
                     'Mud/Landslide','Tsunami') THEN 'incident_type'
-              WHEN d.title ~* '\m(flood(s|ing)?|mudslides?|mudflows?|debris flows?|landslides?|storm surge|levee|dam (break|failure)|tsunami|tidal)\M'
+              WHEN d.title ~* '\m(flood(s|ing)?|mudslides?|mudflows?|debris flows?|landslides?|storm surge|levees?|dam (break|failure)|tsunami|tidal|seismic (sea )?waves?|ice jams?|snow ?melt|coastal storms?|typhoons?|hurricanes?|tropical storms?)\M'
                    THEN 'title' END AS reason
   FROM core.dim_disaster d
   WHERE d.declaration_type IN ('DR','EM')

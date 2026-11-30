@@ -4,6 +4,8 @@
 --          vs. DR/EM type list only vs. DR/EM type list + title rule. Claim % and $ % are of
 --          all claims in the period.
 -- Date:    2026-11-30 (Phase 2 flood-relevant matching fix; read-only, run as analyst_ro)
+--          Regex extended 2026-11-30: levees?, seismic (sea )?waves?, ice jams?, snow ?melt,
+--          coastal storms?, typhoons?, hurricanes?, tropical storms?
 -- Run with: SET work_mem = '256MB';
 WITH claims AS (
   SELECT f.claim_key, f.location_key, f.disaster_key, f.total_paid,
@@ -27,7 +29,7 @@ fr AS (
     AND (d.incident_type IN ('Flood','Hurricane','Severe Storm','Coastal Storm','Tropical Storm',
                              'Tropical Depression','Typhoon','Dam/Levee Break','Mud/Landslide',
                              'Tsunami')
-         OR d.title ~* '\m(flood(s|ing)?|mudslides?|mudflows?|debris flows?|landslides?|storm surge|levee|dam (break|failure)|tsunami|tidal)\M')
+         OR d.title ~* '\m(flood(s|ing)?|mudslides?|mudflows?|debris flows?|landslides?|storm surge|levees?|dam (break|failure)|tsunami|tidal|seismic (sea )?waves?|ice jams?|snow ?melt|coastal storms?|typhoons?|hurricanes?|tropical storms?)\M')
 ),
 cand AS (
   SELECT c.claim_key, bool_or(fr.by_type) AS m_type

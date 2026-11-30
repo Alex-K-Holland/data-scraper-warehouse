@@ -43,8 +43,10 @@ SELECT num, p->>'femaDeclarationString', p->>'declarationType', p->>'incidentTyp
            WHEN p->>'declarationType' NOT IN ('DR', 'EM') THEN NULL
            WHEN r.is_flood_relevant THEN 'incident_type'
            WHEN p->>'declarationTitle' ~* ('\m(flood(s|ing)?|mudslides?|mudflows?|debris flows?'
-                                           '|landslides?|storm surge|levee|dam (break|failure)'
-                                           '|tsunami|tidal)\M') THEN 'title'
+                                           '|landslides?|storm surge|levees?|dam (break|failure)'
+                                           '|tsunami|tidal|seismic (sea )?waves?|ice jams?'
+                                           '|snow ?melt|coastal storms?|typhoons?|hurricanes?'
+                                           '|tropical storms?)\M') THEN 'title'
        END AS reason) fr
 ON CONFLICT (disaster_number) DO UPDATE SET
     declaration_string = excluded.declaration_string, declaration_type = excluded.declaration_type,
