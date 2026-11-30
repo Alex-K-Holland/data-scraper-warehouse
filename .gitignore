@@ -19,6 +19,7 @@ raw/
 *.dump
 *.parquet
 *.csv
+!analytics/**/results/*.csv
 
 # Editors / OS
 .obsidian/
