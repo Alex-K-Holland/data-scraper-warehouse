@@ -30,7 +30,10 @@ SELECT r.source_id, coalesce(l.location_key, s.location_key, u.location_key) AS 
  WHERE r.dataset = 'NfipClaims';
 ANALYZE _claim;
 
--- One match per distinct (county, loss date): DR preferred, then earliest declared.
+-- One match per distinct (county, loss date), among flood-relevant declarations only
+-- (dim_disaster.is_flood_relevant, V005: DR/EM with a water incident type or a flood title), so a
+-- COVID or fire declaration can neither capture a claim nor displace a flood declaration in the
+-- tiebreak: DR preferred, then earliest declared.
 -- Statewide claims are not matched: county '000' declarations include tribal areas. Nor are
 -- claims at the Unknown member.
 CREATE TEMP TABLE _match ON COMMIT DROP AS
@@ -41,6 +44,7 @@ SELECT DISTINCT ON (c.location_key, c.loss_date) c.location_key, c.loss_date, d.
     USING (location_key)
   JOIN core.dim_disaster d
     ON d.disaster_key = a.disaster_key
+   AND d.is_flood_relevant
    AND c.loss_date BETWEEN d.incident_begin_date
                        AND coalesce(d.incident_end_date, d.incident_begin_date + 30)
  ORDER BY c.location_key, c.loss_date, (d.declaration_type = 'DR') DESC,
