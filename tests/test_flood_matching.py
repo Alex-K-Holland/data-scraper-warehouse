@@ -1,4 +1,5 @@
-"""Integration tests for flood-relevant claim matching (V005, 02/04 transforms).
+"""Integration tests for flood-relevant claim matching (V005, 02/04 transforms) and the website
+marts (V006 materialized views, refreshed by the transform's last step).
 
 They need a DISPOSABLE Postgres 17 cluster and a superuser DSN in DW_TEST_ADMIN_DSN, e.g.
 
@@ -7,7 +8,7 @@ They need a DISPOSABLE Postgres 17 cluster and a superuser DSN in DW_TEST_ADMIN_
         pytest tests/test_flood_matching.py
 
 Each run creates its own scratch database (plus the dw_owner / etl_writer / analyst_ro roles if
-missing), applies migrations V001..V005 as in production, loads synthetic OpenFEMA payloads and
+missing), applies every migration (V001..) as in production, loads synthetic OpenFEMA payloads and
 runs the real transform as etl_writer. It refuses to run on a cluster that has a `dw` database.
 Skipped when DW_TEST_ADMIN_DSN is unset.
 """
@@ -113,7 +114,14 @@ CLAIMS = [
     claim("c-begin-plus-31", "009", "2020-06-15"),
     claim("c-seismic-sea-wave", "013", "2020-05-16"),
     claim("c-levees", "015", "2020-05-16"),
+    # Website marts: an undeclared event (10 outside claims, 6 days after 4503's window ends),
+    # a claim with no county, and a pre-1986 claim (outside the headline periods).
+    *[claim(f"c-event-{i}", "009", "2020-06-20") for i in range(10)],
+    {**claim("c-statewide", "001", "2020-05-16"), "countyCode": None},
+    claim("c-pre-1986", "001", "1985-07-01"),
 ]
+HEADLINE_SQL = (Path(__file__).parents[1] / "analytics" / "headline"
+                / "01_outside_declared_by_state_period.sql").read_text()
 
 
 def stage(conn, dataset, records):
@@ -230,3 +238,97 @@ def test_unknown_incident_type_fails_loudly(db):
     finally:
         with psycopg.connect(db) as conn:
             conn.execute("DELETE FROM staging.openfema_raw WHERE source_id LIKE 'decl-4999-%'")
+
+
+# ---------------------------------------------------------------------------------------------
+# Website marts (V006)
+
+def rows(dsn, sql, params=None, role=None):
+    with psycopg.connect(dsn) as conn:
+        if role:
+            conn.execute(f"SET ROLE {role}")
+        return conn.execute(sql, params).fetchall()
+
+
+def test_mv_outside_state_period_equals_headline_query(db):
+    cols = ("state, period, claims, matched, outside, no_county, pct_outside_claims, "
+            "pct_outside_paid, outside_paid_musd, avg_paid_matched, avg_paid_outside, pct_no_county")
+    assert sorted(rows(db, f"SELECT {cols} FROM mart.mv_outside_state_period")) == \
+        sorted(rows(db, HEADLINE_SQL))
+    (all_claims, all_paid, small), = rows(
+        db, "SELECT claims, paid_total, is_small_cell FROM mart.mv_outside_state_period"
+            " WHERE state = 'ALL' AND period = 'ALL'")
+    (pre_claims, pre_paid), = rows(
+        db, "SELECT count(*), coalesce(sum(total_paid), 0) FROM core.fct_nfip_claim f"
+            " JOIN core.dim_date dt ON dt.date_key = f.loss_date_key WHERE dt.year < 1986")
+    (n, paid), = rows(db, "SELECT count(*), sum(total_paid) FROM core.fct_nfip_claim")
+    assert pre_claims == 1 and (all_claims + pre_claims, all_paid + pre_paid) == (n, paid)
+    assert small  # synthetic data: fewer than 100 claims
+    assert rows(db, "SELECT matched, outside, no_county FROM mart.mv_outside_state_period"
+                    " WHERE state = 'FL' AND period = '2020-26'") == [(5, 13, 1)]
+
+
+def test_mv_county_year_flood_reconciles(db):
+    (claims, matched, outside, paid, pm, po), = rows(
+        db, "SELECT sum(claims), sum(matched), sum(outside), sum(paid_total), sum(paid_matched),"
+            " sum(paid_outside) FROM mart.mv_county_year_flood")
+    (n, nm, total, no_county_n, no_county_paid), = rows(
+        db, "SELECT count(*), count(disaster_key), sum(total_paid),"
+            " count(*) FILTER (WHERE l.county_fips = '000'),"
+            " coalesce(sum(total_paid) FILTER (WHERE l.county_fips = '000'), 0)"
+            " FROM core.fct_nfip_claim f JOIN core.dim_location l USING (location_key)")
+    assert no_county_n == 1
+    assert (claims + no_county_n, paid + no_county_paid) == (n, total)
+    assert (matched, outside, pm + po) == (nm, claims - nm, paid)
+    flood_decls = dict(rows(db, "SELECT fips5, flood_declarations FROM mart.mv_county_year_flood"
+                                " WHERE year = 2020"))
+    # 001: flood DR only (COVID DR not counted); 003: title-only; 005: tornado damage, not flood.
+    assert (flood_decls["12001"], flood_decls["12003"], flood_decls["12005"]) == (1, 1, 0)
+    assert rows(db, "SELECT is_reliable_period, claims, outside FROM mart.mv_county_year_flood"
+                    " WHERE fips5 = '12001' AND year = 1985") == [(False, 1, 1)]
+
+
+def test_mv_disaster_county_claims_reconciles(db):
+    (claims, paid), = rows(db, "SELECT sum(claims), sum(paid) FROM mart.mv_disaster_county_claims")
+    assert (claims, paid) == rows(db, "SELECT count(*), sum(total_paid) FROM core.fct_nfip_claim"
+                                      " WHERE disaster_key IS NOT NULL")[0]
+    assert rows(db, "SELECT claims FROM mart.mv_disaster_county_claims"
+                    " WHERE disaster_number = 4500 AND fips5 = '12001'") == [(1,)]
+
+
+def test_mv_undeclared_flood_events(db):
+    assert rows(db, "SELECT fips5, loss_date::text, claims, paid, nearest_disaster_number,"
+                    " gap_days, is_reliable_period FROM mart.mv_undeclared_flood_events") == \
+        [("12009", "2020-06-20", 10, 10000, 4503, 6, True)]
+
+
+def test_v_disaster_claims_has_flood_columns(db):
+    assert rows(db, "SELECT claims, is_flood_relevant, flood_relevance_reason,"
+                    " incident_begin_date::text, incident_end_date::text"
+                    " FROM mart.v_disaster_claims WHERE disaster_number = 4501") == \
+        [(1, True, "title", "2020-05-15", "2020-05-20")]
+
+
+def test_v_data_freshness_readable_by_analyst_ro(db):
+    got = {r[0]: r[1:] for r in rows(
+        db, "SELECT dataset, staging_records, core_rows, last_successful_transform IS NOT NULL"
+            " FROM mart.v_data_freshness", role="analyst_ro")}
+    assert got == {"DisasterDeclarationsSummaries": (len(DECLARATIONS), len(DECLARATIONS), True),
+                   "NfipClaims": (len(CLAIMS), len(CLAIMS), True)}
+
+
+def test_analyst_ro_reads_every_mart_object(db):
+    names = [r[0] for r in rows(db, "SELECT c.relname FROM pg_class c JOIN pg_namespace n"
+                                    " ON n.oid = c.relnamespace WHERE n.nspname = 'mart'"
+                                    " AND c.relkind IN ('r', 'v', 'm')")]
+    assert "v_county_year_summary" not in names and len(names) == 7
+    for name in names:
+        rows(db, f"SELECT * FROM mart.{name} LIMIT 1", role="analyst_ro")
+
+
+def test_refresh_is_logged_in_transform_run(db):
+    (params,), = rows(db, "SELECT params FROM meta.etl_runs WHERE source = 'transform'"
+                          " AND status = 'success' ORDER BY run_id DESC LIMIT 1")
+    assert set(params["mart_refresh_s"]) == {
+        "mart.mv_county_year_flood", "mart.mv_disaster_county_claims",
+        "mart.mv_outside_state_period", "mart.mv_undeclared_flood_events"}
