@@ -13,6 +13,9 @@ class FakeCursor:
     def fetchone(self):
         return self.row
 
+    def fetchall(self):
+        return self.row or []
+
     def nextset(self):
         return None
 
@@ -32,6 +35,8 @@ class FakeConn:
             return FakeCursor(self.last)
         if "RETURNING run_id" in sql:
             return FakeCursor((99,))
+        if "pg_matviews" in sql:
+            return FakeCursor([("mart.mv_a", True), ("mart.mv_b", False)])
         return FakeCursor()
 
     def commit(self):
@@ -81,3 +86,26 @@ def test_runs_when_staging_changed_or_last_transform_not_successful(last):
     conn = FakeConn(last=last)
     assert run_transforms(conn) == "success"
     assert conn.ran_sql_files()
+
+
+def refreshes(conn):
+    return [s for s, _ in conn.sql if s.startswith("REFRESH")]
+
+
+@pytest.mark.parametrize("force,last", [(True, (17, "success", 0)), (False, (17, "success", 5))])
+def test_refreshes_mart_mvs_last_and_logs_them(force, last):
+    conn = FakeConn(last=last)
+    assert run_transforms(conn, force=force) == "success"
+    assert refreshes(conn) == ["REFRESH MATERIALIZED VIEW CONCURRENTLY mart.mv_a",
+                               "REFRESH MATERIALIZED VIEW mart.mv_b"]
+    stmts = [s for s, _ in conn.sql]
+    last_sql_file = max(i for i, s in enumerate(stmts) if "core." in s and "etl_runs" not in s)
+    assert stmts.index(refreshes(conn)[0]) > last_sql_file
+    params = next(p for s, p in conn.sql if "status='success'" in s)
+    assert set(params[1].obj["mart_refresh_s"]) == {"mart.mv_a", "mart.mv_b"}
+
+
+def test_skipped_run_does_not_refresh():
+    conn = FakeConn(last=(17, "success", 0))
+    assert run_transforms(conn) == "skipped"
+    assert refreshes(conn) == []

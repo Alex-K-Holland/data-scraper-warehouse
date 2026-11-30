@@ -29,6 +29,38 @@ SELECT last.run_id, last.status,
 """
 
 
+# Every materialized view in mart, and whether it can be refreshed CONCURRENTLY (populated and has
+# a plain unique index). Found at run time, so a new MV is refreshed without a code change, and
+# before V006 is applied the step is a no-op.
+MART_MVS = """
+SELECT format('%I.%I', m.schemaname, m.matviewname),
+       m.ispopulated AND EXISTS (
+           SELECT 1 FROM pg_index i
+            WHERE i.indrelid = format('%I.%I', m.schemaname, m.matviewname)::regclass
+              AND i.indisunique AND i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL)
+  FROM pg_matviews m
+ WHERE m.schemaname = 'mart'
+ ORDER BY m.matviewname
+"""
+
+
+def refresh_marts(conn: psycopg.Connection) -> dict[str, float]:
+    """Refresh each mart MV in its own transaction (etl_writer holds MAINTAIN on them, V006).
+    CONCURRENTLY keeps the MV readable during the refresh. Returns seconds per MV."""
+    timings: dict[str, float] = {}
+    mvs = conn.execute(MART_MVS).fetchall()
+    conn.commit()
+    for name, concurrently in mvs:
+        t0 = time.monotonic()
+        conn.execute("SET LOCAL work_mem = '128MB'")
+        conn.execute(f"REFRESH MATERIALIZED VIEW {'CONCURRENTLY ' if concurrently else ''}{name}")
+        conn.commit()
+        timings[name] = round(time.monotonic() - t0, 1)
+        log.info("refresh %s%s: %.1fs", name, " (concurrently)" if concurrently else "",
+                 timings[name])
+    return timings
+
+
 def should_skip(last_status: str | None, changed: int) -> bool:
     """Skip only after a successful transform with no staging changes since. A failed or
     orphaned transform may have committed some files but not others, so it always reruns."""
@@ -74,8 +106,12 @@ def run_transforms(conn: psycopg.Connection, *, force: bool = False) -> str:
             conn.commit()
             total += n
             log.info("transform %s: %d rows affected, %.1fs", f.name, n, time.monotonic() - t0)
+        # Last step: the mart MVs, logged in this run's params. A failure here fails the run
+        # (core is already committed), so the next nightly run redoes everything.
+        timings = refresh_marts(conn)
         conn.execute("UPDATE meta.etl_runs SET status='success', finished_at=now(), "
-                     "rows_loaded=%s WHERE run_id=%s", (total, run_id))
+                     "rows_loaded=%s, params=coalesce(params, '{}') || %s WHERE run_id=%s",
+                     (total, Jsonb({"mart_refresh_s": timings}), run_id))
         conn.commit()
         return "success"
     except BaseException as exc:
