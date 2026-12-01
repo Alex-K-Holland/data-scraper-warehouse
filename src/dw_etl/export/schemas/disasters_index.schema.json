@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "disasters_index.schema.json",
+  "title": "DisastersIndex",
+  "description": "mart.v_disaster_claims, flood-relevant declarations only. disasters/<disaster_number>.json exists exactly when claims > 0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "columns",
+    "rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "columns": {
+      "const": [
+        "disaster_number",
+        "declaration_string",
+        "declaration_type",
+        "incident_type",
+        "title",
+        "state_code",
+        "declaration_date",
+        "incident_begin_date",
+        "incident_end_date",
+        "claims",
+        "total_paid",
+        "flood_relevance_reason"
+      ]
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "integer",
+            "minimum": 1
+          },
+          {
+            "type": "string"
+          },
+          {
+            "enum": [
+              "DR",
+              "EM"
+            ]
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "enum": [
+              "incident_type",
+              "title"
+            ]
+          }
+        ],
+        "minItems": 12,
+        "items": false
+      }
+    }
+  }
+}

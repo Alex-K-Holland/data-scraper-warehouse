@@ -1,0 +1,356 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "county_year_index.schema.json",
+  "title": "CountyYearIndex",
+  "description": "Years available in county_year/<year>.json and per-metric ranges for color scales.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "years",
+    "metrics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "years": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "year",
+          "is_reliable_period",
+          "rows"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer"
+          },
+          "is_reliable_period": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claims",
+        "matched",
+        "outside_state_declared",
+        "outside_undeclared",
+        "paid_total",
+        "paid_matched",
+        "paid_outside_state_declared",
+        "paid_outside_undeclared",
+        "flood_declarations"
+      ],
+      "properties": {
+        "claims": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "matched": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "outside_state_declared": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "outside_undeclared": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "paid_total": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "paid_matched": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "paid_outside_state_declared": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "paid_outside_undeclared": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        },
+        "flood_declarations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max",
+            "min_reliable",
+            "max_reliable"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "max_reliable": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "description": "min/max over all county-years; *_reliable over years >= 1986 only"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "disaster.schema.json",
+  "title": "Disaster",
+  "description": "mart.mv_disaster_county_claims for one declaration: matched claims per designated county.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "disaster_number",
+    "columns",
+    "rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "disaster_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "columns": {
+      "const": [
+        "fips5",
+        "claims",
+        "paid"
+      ]
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string",
+            "pattern": "^[0-9]{5}$"
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          }
+        ],
+        "minItems": 3,
+        "items": false
+      }
+    }
+  }
+}

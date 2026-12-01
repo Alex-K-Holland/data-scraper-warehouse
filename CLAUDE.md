@@ -10,7 +10,7 @@ This repo (`~/Projects/data-scraper-warehouse`) is the working directory: all co
 - `docs/` — technical documentation (`architecture.md`: infra, network, roles, schema, backups, gotchas).
 - `infra/` — infrastructure config: homelab hosts (`bin/`, `systemd/`) and the website's Terraform (`infra/aws/`, Phase 3).
 - `migrations/` — SQL migrations, applied as `dw_migrator`.
-- `src/dw_etl/` — Python ETL package (extract → staging → core → mart).
+- `src/dw_etl/` — Python ETL package (extract → staging → core → mart; `export/`: mart → static JSON for the website).
 - `tests/` — pytest suite.
 - `web/` — public website (React SPA, Phase 3); `docs/website.md` is its design doc.
 - `analytics/` — read-only analysis SQL (`diagnostics/`, `headline/`) and saved results.

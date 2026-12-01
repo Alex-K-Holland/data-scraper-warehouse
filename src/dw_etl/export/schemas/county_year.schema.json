@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "county_year.schema.json",
+  "title": "CountyYear",
+  "description": "mart.mv_county_year_flood for one loss year (counties with claims or flood declarations that year; county 000/00000 excluded).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "year",
+    "is_reliable_period",
+    "columns",
+    "rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "year": {
+      "type": "integer"
+    },
+    "is_reliable_period": {
+      "type": "boolean",
+      "description": "year >= 1986"
+    },
+    "columns": {
+      "const": [
+        "fips5",
+        "in_designation_gap",
+        "claims",
+        "matched",
+        "outside_state_declared",
+        "outside_undeclared",
+        "paid_total",
+        "paid_matched",
+        "paid_outside_state_declared",
+        "paid_outside_undeclared",
+        "flood_declarations"
+      ]
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string",
+            "pattern": "^[0-9]{5}$"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          }
+        ],
+        "minItems": 11,
+        "items": false
+      }
+    }
+  }
+}

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "headline.schema.json",
+  "title": "Headline",
+  "description": "mart.mv_outside_state_period: state x period (loss years 1986+) plus ALL rollups. Upper outside share = (outside_state_declared + outside_undeclared) / (matched + both outside); lower = outside_undeclared / the same denominator. is_small_cell: fewer than 100 claims.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "periods",
+    "columns",
+    "rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "periods": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "columns": {
+      "const": [
+        "state",
+        "period",
+        "claims",
+        "matched",
+        "outside_state_declared",
+        "outside_undeclared",
+        "no_county",
+        "pct_outside_upper_claims",
+        "pct_outside_lower_claims",
+        "pct_outside_upper_paid",
+        "pct_outside_lower_paid",
+        "pct_no_county",
+        "is_small_cell",
+        "paid_total",
+        "paid_matched",
+        "paid_outside_state_declared",
+        "paid_outside_undeclared",
+        "paid_no_county",
+        "avg_paid_matched",
+        "avg_paid_outside_state_declared",
+        "avg_paid_outside_undeclared"
+      ]
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string",
+            "pattern": "^([A-Z]{2}|ALL)$"
+          },
+          {
+            "enum": [
+              "1986-89",
+              "1990s",
+              "2000s",
+              "2010s",
+              "2020-26",
+              "ALL"
+            ]
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent, as published by the MV (1 decimal); null if the denominator is 0"
+          },
+          {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent, as published by the MV (1 decimal); null if the denominator is 0"
+          },
+          {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent, as published by the MV (1 decimal); null if the denominator is 0"
+          },
+          {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent, as published by the MV (1 decimal); null if the denominator is 0"
+          },
+          {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent, as published by the MV (1 decimal); null if the denominator is 0"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars; null if no claims"
+          },
+          {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars; null if no claims"
+          },
+          {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars; null if no claims"
+          }
+        ],
+        "minItems": 21,
+        "items": false
+      }
+    }
+  }
+}
