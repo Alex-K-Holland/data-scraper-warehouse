@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import type { Headline } from "../data/types";
+import {
+  formatCount,
+  formatDate,
+  formatPct,
+  formatPctRange,
+  formatPeriod,
+  formatUSD,
+  formatUSDCompact,
+} from "./format";
+import { headlineRecords, lead, periodRanges, stateRows } from "./headline";
+
+describe("format", () => {
+  it("counts", () => {
+    expect(formatCount(2318304)).toBe("2,318,304");
+    expect(formatCount(0)).toBe("0");
+    expect(formatCount(null)).toBe("—");
+    expect(formatCount(Number.NaN)).toBe("—");
+  });
+
+  it("percent as exported (already x100)", () => {
+    expect(formatPct(23.9)).toBe("23.9%");
+    expect(formatPct(7)).toBe("7.0%");
+    expect(formatPct(23.86, 2)).toBe("23.86%");
+    expect(formatPct(0)).toBe("0.0%");
+    expect(formatPct(null)).toBe("—");
+  });
+
+  it("ranges", () => {
+    expect(formatPctRange(20.7, 23.9)).toBe("20.7–23.9%");
+    expect(formatPctRange(6.8, 6.8)).toBe("6.8%");
+    expect(formatPctRange(null, 23.9)).toBe("—");
+  });
+
+  it("dollars", () => {
+    expect(formatUSD(87740873714)).toBe("$87,740,873,714");
+    expect(formatUSD(null)).toBe("—");
+    expect(formatUSDCompact(87740873714)).toBe("$87.7 billion");
+    expect(formatUSDCompact(949_960_000)).toBe("$950.0 million");
+    expect(formatUSDCompact(12505)).toBe("$12,505");
+    expect(formatUSDCompact(-2_500_000)).toBe("-$2.5 million");
+  });
+
+  it("dates in UTC", () => {
+    expect(formatDate("2026-11-30T15:56:34.094389Z")).toBe("November 30, 2026");
+    expect(formatDate("2026-12-01T03:30:21Z")).toBe("December 1, 2026");
+    expect(formatDate("1995-05-08")).toBe("May 8, 1995");
+    expect(formatDate(null)).toBe("—");
+    expect(formatDate("garbage")).toBe("—");
+  });
+
+  it("periods", () => {
+    expect(formatPeriod("1986-89")).toBe("1986–89");
+    expect(formatPeriod("2000s")).toBe("2000s");
+    expect(formatPeriod("ALL")).toBe("All years");
+    expect(formatPeriod("ALL", "1986–2026")).toBe("1986–2026");
+  });
+});
+
+// A tiny headline.json in the export's shape (21 columns).
+const COLS = [
+  "state", "period", "claims", "matched", "outside_state_declared", "outside_undeclared",
+  "no_county", "pct_outside_upper_claims", "pct_outside_lower_claims", "pct_outside_upper_paid",
+  "pct_outside_lower_paid", "pct_no_county", "is_small_cell", "paid_total", "paid_matched",
+  "paid_outside_state_declared", "paid_outside_undeclared", "paid_no_county", "avg_paid_matched",
+  "avg_paid_outside_state_declared", "avg_paid_outside_undeclared",
+] as const;
+
+function row(state: string, period: string, claims: number, lo: number | null, up: number | null,
+  plo: number | null, pup: number | null, small = false): Headline["rows"][number] {
+  return [state, period as Headline["rows"][number][1], claims, 10, 1, 2, 1, up, lo, pup, plo, 1.0,
+    small, 100, 90, 4, 6, 0, 9, 4, 3];
+}
+
+const H: Headline = {
+  schema_version: 1,
+  periods: ["1990s", "2000s", "ALL"],
+  columns: COLS as unknown as Headline["columns"],
+  rows: [
+    row("ALL", "1990s", 200, 25.5, 31.7, 14.5, 18.7),
+    row("ALL", "2000s", 300, 16.7, 18.7, 5.1, 5.7),
+    row("ALL", "ALL", 2318304, 20.7, 23.9, 6.8, 7.8),
+    row("TX", "ALL", 500, 10.0, 12.0, 3.0, 4.0),
+    row("LA", "ALL", 900, 30.0, 40.0, 9.0, 12.0),
+    row("GU", "ALL", 20, null, null, null, null, true),
+    row("AK", "ALL", 50, 10.0, 11.0, 2.0, 2.5, true),
+    row("TX", "1990s", 100, 5.0, 6.0, 1.0, 2.0),
+  ],
+};
+
+describe("headline derivations", () => {
+  const recs = headlineRecords(H);
+
+  it("lead comes from the ALL/ALL row", () => {
+    const l = lead(recs);
+    expect(l).toMatchObject({ claims: 2318304, claimsLower: 20.7, claimsUpper: 23.9,
+      paidLower: 6.8, paidUpper: 7.8, placed: 13 });
+  });
+
+  it("period ranges skip ALL and keep period order", () => {
+    const r = periodRanges(recs, H.periods);
+    expect(r.map((x) => `${x.period}/${x.measure}`)).toEqual([
+      "1990s/Claims", "1990s/Dollars", "2000s/Claims", "2000s/Dollars"]);
+    expect(r[1]).toMatchObject({ lower: 14.5, upper: 18.7 });
+  });
+
+  it("state rows: one period, ALL excluded, sorted by lower bound desc, nulls last", () => {
+    expect(stateRows(recs, "ALL").map((r) => r.state)).toEqual(["LA", "AK", "TX", "GU"]);
+    expect(stateRows(recs, "ALL", "pct_outside_lower_claims", "asc").map((r) => r.state))
+      .toEqual(["AK", "TX", "LA", "GU"]);
+    expect(stateRows(recs, "ALL", "state", "asc").map((r) => r.state))
+      .toEqual(["AK", "GU", "LA", "TX"]);
+    expect(stateRows(recs, "1990s").map((r) => r.state)).toEqual(["TX"]);
+  });
+
+  it("throws without an ALL/ALL row", () => {
+    expect(() => lead(recs.filter((r) => r.period !== "ALL"))).toThrow(/ALL\/ALL/);
+  });
+});
