@@ -32,9 +32,10 @@ Homelab Postgres warehouse (CT 210 `dw-postgres` 192.168.1.21, db `dw`) + ETL co
 - Keep internal IPs and hostnames out of `README.md` (public-facing); they belong in `docs/architecture.md`.
 
 ## AWS (Phase 3 website)
-- Always pass `--profile alex` (AWS CLI) / `profile = "alex"` (Terraform). Auth is an `aws login` session; there are no access keys to configure.
+- **Default profile for all reads: `--profile alex-ro`** (role `claude-readonly`: AWS `ReadOnlyAccess` minus reading Terraform state objects; 1 h sessions, chained from `alex`).
+- **Profile `alex`** (the `aws login` admin session; no access keys) only for `terraform plan`/`apply` in `infra/aws/` (the providers and backend use it) and for writes the current task explicitly authorizes.
 - Default Region **us-east-2**. ACM certificates for CloudFront go in **us-east-1** only (aliased provider).
-- AWS commands are **read-only** (`describe*`, `list*`, `get*`, `sts get-caller-identity`, `terraform plan`) unless the current task explicitly allows writes. No `terraform apply`/`destroy`, no `aws ... create/put/delete` otherwise.
+- AWS commands are **read-only** (`describe*`, `list*`, `get*`, `sts get-caller-identity`, `terraform plan`) unless the current task explicitly allows writes. No `terraform apply`/`destroy`, no `aws ... create/put/delete` otherwise. Show the plan summary and get an explicit go before every apply.
 - Never print, log, write to files, or commit access keys, session tokens or other secrets (e.g. no `aws configure export-credentials` output in terminals, files or notes). The account ID is not a secret but stays out of the repo (it lives in the vault note "AWS Account").
 - On any AccessDenied / SCP denial: stop and report it. Do not work around it (no other Region, role, profile or service to sidestep the guardrail).
 - Project guardrails (SCP): Regions limited to us-east-2, us-east-1, us-west-2; no IAM console users/groups/account aliases; no `iam:*Provider*` (so no GitHub OIDC deploy role). Never activate AWS Organizations "advanced features".
