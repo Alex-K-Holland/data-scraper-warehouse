@@ -45,3 +45,6 @@ web/dist/
 # Local website export for the Vite dev server (dw-etl export --dest file://$PWD/.data-export)
 .data-export/
 .deploy-history/
+
+# Claude Code per-machine settings
+.claude/settings.local.json

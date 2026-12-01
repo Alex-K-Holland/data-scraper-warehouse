@@ -1,8 +1,0 @@
-{
-  "_comment": "Pinned ALL/ALL headline (loss years 1986+), snapshot 2026-11-30 (transform run 35). The export aborts if the data moves; review the new numbers, then update this file (or set DW_EXPORT_EXPECTED to a reviewed copy).",
-  "claims": 2318304,
-  "pct_upper_claims": 23.86,
-  "pct_lower_claims": 20.72,
-  "pct_upper_paid": 7.78,
-  "pct_lower_paid": 6.81
-}

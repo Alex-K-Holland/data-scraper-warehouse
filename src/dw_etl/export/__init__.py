@@ -1,8 +1,9 @@
 """`dw-etl export`: mart.* -> immutable data/<run_id>/ files -> data/manifest.json (last).
 
-Order: read one snapshot -> build -> schema-validate every file -> reconcile -> upload run files
--> upload the manifest -> prune old runs. Nothing is written if validation or reconciliation
-fails, so the manifest only ever points at a complete, checked run.
+Order: read one snapshot -> build -> schema-validate every file -> reconcile -> compare the
+headline with the last published export (tolerance.py) -> upload run files -> upload the manifest
+-> prune old runs. Nothing is written if any check fails, so the manifest only ever points at a
+complete, checked run.
 """
 from __future__ import annotations
 
@@ -23,8 +24,9 @@ from .build import (
     schema,
     schema_for,
 )
-from .dest import Dest, select_prune
+from .dest import PUBLIC_MANIFEST, Dest, select_prune
 from .reconcile import ReconciliationError, reconcile
+from .tolerance import HeadlineChangeError, compare, describe
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +48,7 @@ class Result:
     over_target: list[str] = field(default_factory=list)
     pruned: list[str] = field(default_factory=list)
     reason: str | None = None
+    headline_diff: list[dict] = field(default_factory=list)  # accepted or (dry run) found
 
 
 def validate(name: str, payload: dict) -> None:
@@ -108,31 +111,59 @@ class RunLog:
             log.debug("rollback after a logging failure failed: %s", e)
 
 
-def prepare(snap: Snapshot, run_id: str, now: datetime,
-            expected: dict | None) -> tuple[dict[str, bytes], bytes]:
-    """Build, validate and reconcile. Returns (run files, manifest bytes) or raises."""
+@dataclass
+class Prepared:
+    raw: dict[str, bytes]   # run files (path relative to data/<run_id>/)
+    run_manifest: bytes     # data/<run_id>/manifest.json: public fields + file list
+    manifest: bytes         # data/manifest.json and data/<run_id>/public-manifest.json
+
+
+def prepare(snap: Snapshot, run_id: str, now: datetime) -> Prepared:
+    """Build, validate and reconcile, or raise."""
     payloads = build_run_files(snap)
     raw: dict[str, bytes] = {}
     for path, payload in payloads.items():
         validate(schema_for(path), payload)
         raw[path] = dumps(payload)
-    errors = reconcile(raw, snap.totals, expected)
+    errors = reconcile(raw, snap.totals)
     if errors:
         raise ReconciliationError(errors)
-    manifest = {
+    public = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "generated_at": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "data_as_of": build_data_as_of(snap.freshness),
-        "files": [{"path": p, "bytes": len(b), "sha256": hashlib.sha256(b).hexdigest(),
-                   "rows": row_count(payloads[p])} for p, b in raw.items()],
     }
-    validate("manifest", manifest)
-    return raw, dumps(manifest)
+    full = {**public,
+            "files": [{"path": p, "bytes": len(b), "sha256": hashlib.sha256(b).hexdigest(),
+                       "rows": row_count(payloads[p])} for p, b in raw.items()]}
+    validate("manifest", public)
+    validate("run_manifest", full)
+    return Prepared(raw, dumps(full), dumps(public))
+
+
+def check_headline(dest: Dest, current: dict | None, new_headline: bytes) -> list[dict]:
+    """Compare with the headline of the run the live manifest points to. [] = within tolerance.
+    No manifest at all (empty destination): passes with a warning. A manifest whose headline
+    can't be read is a violation (fail closed), like a move outside tolerance."""
+    if current is None:
+        log.warning("export: %s has no manifest; nothing to compare the headline with", dest.url)
+        return []
+    run = current.get("run_id")
+    try:
+        published = dest.get_run_file(run, "headline.json") if run else None
+    except Exception as e:  # noqa: BLE001 - any read failure fails closed
+        published, why = None, f"{type(e).__name__}: {e}"
+    else:
+        why = "not found" if run else "the manifest has no run_id"
+    if published is None:
+        return [{"scope": "baseline", "metric": "headline.json", "published": run, "new": None,
+                 "delta": None, "limit": None, "error": why[:300]}]
+    return compare(published, new_headline)
 
 
 def stats(raw: dict[str, bytes], manifest: bytes, res: Result) -> None:
-    allf = {**raw, "manifest.json": manifest}
+    allf = {**raw, "manifest.json": manifest}  # files the run publishes (+ its own manifest)
     sizes = {p: (len(b), len(gzip.compress(b, 6))) for p, b in allf.items()}
     res.files = len(allf)
     res.bytes = sum(s[0] for s in sizes.values())
@@ -143,7 +174,7 @@ def stats(raw: dict[str, bytes], manifest: bytes, res: Result) -> None:
 
 
 def run_export(read_conn, dest: Dest, *, log_conn=None, force: bool = False, keep: int = 3,
-               expected: dict | None = None, dry_run: bool = False,
+               accept_headline_change: bool = False, dry_run: bool = False,
                now: datetime | None = None) -> Result:
     now = now or datetime.now(UTC)
     runlog = RunLog(None if dry_run else log_conn)
@@ -164,22 +195,36 @@ def run_export(read_conn, dest: Dest, *, log_conn=None, force: bool = False, kee
 
         run_id = make_run_id(now, etl_id)
         params["run_id"] = run_id
-        raw, manifest = prepare(snap, run_id, now, expected)
+        prep = prepare(snap, run_id, now)
         res = Result("success", run_id=run_id)
-        stats(raw, manifest, res)
+        stats(prep.raw, prep.run_manifest, res)
         params.update(files=res.files, bytes=res.bytes, gzip_bytes=res.gzip_bytes,
                       largest=list(res.largest))
         for p in res.over_target:
             log.warning("export: %s is over the %d KB gzipped target", p, GZIP_TARGET // 1024)
+
+        diff = check_headline(dest, current, prep.raw["headline.json"])
+        if diff:
+            params["headline_diff"] = diff
+            res.headline_diff = diff
+            msg = (f"headline outside tolerance vs published run {current.get('run_id')}: "
+                   f"{describe(diff)}")
+            if not accept_headline_change:
+                raise HeadlineChangeError(
+                    msg + " (review, then re-run with --accept-headline-change)", diff)
+            params["headline_change_accepted"] = True
+            log.warning("export: %s; accepted (--accept-headline-change)", msg)
         if dry_run:
             log.info("export (dry run): %d files, %d bytes, checks passed; nothing written",
                      res.files, res.bytes)
             return res
 
-        # The run also carries a copy of its own manifest (not listed in `files`), so a rollback
-        # is one copy: data/<old run>/manifest.json -> data/manifest.json.
-        dest.put_run(run_id, {**raw, "manifest.json": manifest})
-        dest.put_manifest(manifest)
+        # The run carries its full manifest (file list + checksums; not listed in `files`) and a
+        # copy of the slim public one, so a rollback is one copy:
+        # data/<old run>/public-manifest.json -> data/manifest.json.
+        dest.put_run(run_id, {**prep.raw, "manifest.json": prep.run_manifest,
+                              PUBLIC_MANIFEST: prep.manifest})
+        dest.put_manifest(prep.manifest)
         log.info("export: run %s -> %s (%d files, %.1f MB, %.1f MB gzipped)", run_id, dest.url,
                  res.files, res.bytes / 1e6, res.gzip_bytes / 1e6)
 
@@ -195,5 +240,7 @@ def run_export(read_conn, dest: Dest, *, log_conn=None, force: bool = False, kee
         runlog.finish("success", params)
         return res
     except BaseException as exc:
+        if isinstance(exc, HeadlineChangeError):
+            params["headline_diff"] = exc.diff
         runlog.finish("failed", params, f"{type(exc).__name__}: {exc}"[:2000])
         raise

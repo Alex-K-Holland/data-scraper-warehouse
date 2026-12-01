@@ -2,15 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "manifest.schema.json",
   "title": "Manifest",
-  "description": "data/manifest.json: points to the current immutable run data/<run_id>/. Written last.",
+  "description": "data/manifest.json (and its copy data/<run_id>/public-manifest.json): points to the current immutable run data/<run_id>/. Written last. The file list is in the run's own manifest.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
     "run_id",
     "generated_at",
-    "data_as_of",
-    "files"
+    "data_as_of"
   ],
   "properties": {
     "schema_version": {
@@ -80,37 +79,6 @@
                 ]
               }
             }
-          }
-        }
-      }
-    },
-    "files": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "path",
-          "bytes",
-          "sha256",
-          "rows"
-        ],
-        "properties": {
-          "path": {
-            "type": "string",
-            "pattern": "^[a-z_]+(/[a-z0-9_]+)?\\.json$"
-          },
-          "bytes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "sha256": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
-          },
-          "rows": {
-            "type": "integer",
-            "minimum": 0
           }
         }
       }

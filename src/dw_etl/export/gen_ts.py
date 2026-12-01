@@ -13,7 +13,7 @@ import sys
 
 from .build import SCHEMAS
 
-ORDER = ["manifest", "headline", "counties", "county_year_index", "county_year",
+ORDER = ["manifest", "run_manifest", "headline", "counties", "county_year_index", "county_year",
          "disasters_index", "disaster", "events"]
 PRIMS = {"string": "string", "integer": "number", "number": "number", "boolean": "boolean",
          "null": "null"}

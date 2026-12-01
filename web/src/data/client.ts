@@ -1,4 +1,6 @@
 // Data client: /data/manifest.json first, then immutable run files /data/<run_id>/<path>.
+// The public manifest is slim (schema_version, run_id, generated_at, data_as_of); the file list
+// with sizes and checksums is in the run's own manifest (/data/<run_id>/manifest.json).
 // Run files never change, so each is fetched at most once per run (promise cache). The manifest
 // is read once per session; if a run file 404s (the run was pruned while the tab stayed open),
 // the manifest is re-read once and the file fetched from the current run.
@@ -11,11 +13,13 @@ import type {
   Events,
   Headline,
   Manifest,
+  RunManifest,
 } from "./types";
 
 export const SCHEMA_VERSION = 1;
 
 export type RunPath =
+  | "manifest.json"
   | "headline.json"
   | "counties.json"
   | "events.json"
@@ -40,6 +44,8 @@ export interface DataClientOptions {
 
 export interface DataClient {
   manifest(): Promise<Manifest>;
+  /** The current run's full manifest (file list, sizes, sha256, rows). */
+  runManifest(): Promise<RunManifest>;
   file<T>(path: RunPath): Promise<T>;
   headline(): Promise<Headline>;
   counties(): Promise<Counties>;
@@ -113,6 +119,7 @@ export function createDataClient({ base = "/data", fetchImpl }: DataClientOption
 
   return {
     manifest,
+    runManifest: () => file<RunManifest>("manifest.json"),
     file,
     headline: () => file<Headline>("headline.json"),
     counties: () => file<Counties>("counties.json"),

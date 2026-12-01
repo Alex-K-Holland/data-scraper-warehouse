@@ -1,8 +1,9 @@
 """Where an export goes: a local directory (file:///path) or an S3 prefix (s3://bucket/data).
 
 Layout under the destination root:
-    <run_id>/...        immutable run files
-    manifest.json       points to the current run; written last
+    <run_id>/...        immutable run files, incl. manifest.json (full: file list + checksums)
+                        and public-manifest.json (copy of the public manifest, for rollback)
+    manifest.json       slim public manifest; points to the current run; written last
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ CONTENT_TYPE = "application/json"
 CACHE_RUN = "public, max-age=31536000, immutable"
 CACHE_MANIFEST = "public, max-age=60"
 MANIFEST = "manifest.json"
+PUBLIC_MANIFEST = "public-manifest.json"  # in each run: the slim manifest, for rollback
 
 
 class Dest(Protocol):
@@ -31,6 +33,7 @@ class Dest(Protocol):
     def put_run(self, run_id: str, files: dict[str, bytes]) -> None: ...
     def put_manifest(self, body: bytes) -> None: ...
     def get_manifest(self) -> dict | None: ...
+    def get_run_file(self, run_id: str, rel: str) -> bytes | None: ...
     def list_runs(self) -> list[str]: ...
     def delete_run(self, run_id: str) -> int: ...
 
@@ -57,6 +60,10 @@ class LocalDest:
     def get_manifest(self) -> dict | None:
         p = self.root / MANIFEST
         return json.loads(p.read_bytes()) if p.exists() else None
+
+    def get_run_file(self, run_id: str, rel: str) -> bytes | None:
+        p = self.root / run_id / rel
+        return p.read_bytes() if p.is_file() else None
 
     def list_runs(self) -> list[str]:
         if not self.root.is_dir():
@@ -108,28 +115,48 @@ class S3Dest:
     def put_manifest(self, body: bytes) -> None:
         self._put(self._key(MANIFEST), body, CACHE_MANIFEST)
 
-    def get_manifest(self) -> dict | None:
+    def _get(self, rel: str) -> bytes | None:
+        """GetObject, or, when the exporter may not (AccessDenied), the same path under the
+        public URL (CloudFront). None if the object does not exist."""
         from botocore.exceptions import ClientError
 
         try:
-            obj = self.s3.get_object(Bucket=self.bucket, Key=self._key(MANIFEST))
-            return json.loads(obj["Body"].read())
+            return self.s3.get_object(Bucket=self.bucket, Key=self._key(rel))["Body"].read()
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code")
             if code in ("NoSuchKey", "404"):
                 return None
             if code not in ("AccessDenied", "403"):
                 raise
-        if not self.public_manifest_url:
-            log.warning("cannot read the current manifest (no GetObject, no public URL)")
-            return None
+        base = self.public_base
+        if not base:
+            raise PermissionError(f"cannot read {self._key(rel)}: no GetObject and no public URL")
         import requests
 
-        r = requests.get(self.public_manifest_url, timeout=30)
+        r = requests.get(base + rel, timeout=30)
         if r.status_code == 404:
             return None
         r.raise_for_status()
-        return r.json()
+        return r.content
+
+    @property
+    def public_base(self) -> str | None:
+        """https://host/data/ from DW_EXPORT_PUBLIC_MANIFEST_URL (…/data/manifest.json)."""
+        u = self.public_manifest_url
+        if not u:
+            return None
+        if not u.endswith("/" + MANIFEST):
+            raise ValueError(f"public manifest URL must end in /{MANIFEST}: {u}")
+        return u[: -len(MANIFEST)]
+
+    def get_manifest(self) -> dict | None:
+        """None only when the destination has no manifest; unreadable raises (fail closed)."""
+        body = self._get(MANIFEST)
+        return None if body is None else json.loads(body)
+
+    def get_run_file(self, run_id: str, rel: str) -> bytes | None:
+        assert RUN_RE.match(run_id), run_id
+        return self._get(f"{run_id}/{rel}")
 
     def list_runs(self) -> list[str]:
         runs = []

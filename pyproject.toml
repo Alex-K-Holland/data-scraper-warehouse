@@ -17,7 +17,7 @@ dev = ["pytest", "ruff", "moto[s3]>=5"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-dw_etl = ["transform/*.sql", "export/schemas/*.json", "export/expected.json"]
+dw_etl = ["transform/*.sql", "export/schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

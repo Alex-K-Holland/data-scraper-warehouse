@@ -1,5 +1,6 @@
 # ruff: noqa: C408  (keyword dict() keeps the synthetic rows readable as column=value)
-"""dw-etl export: serialization, schemas, reconciliation, destinations, prune, TS types.
+"""dw-etl export: serialization, schemas, reconciliation, headline tolerance, destinations,
+prune, TS types.
 
 The integration test reads the real warehouse (read-only) and writes to a temp dir:
 
@@ -31,7 +32,8 @@ from dw_etl.export.dest import (
     select_prune,
 )
 from dw_etl.export.gen_ts import generate
-from dw_etl.export.reconcile import ReconciliationError, load_expected, reconcile
+from dw_etl.export.reconcile import ReconciliationError, reconcile
+from dw_etl.export.tolerance import TOLERANCE, HeadlineChangeError, compare, national_figures
 
 ROOT = Path(__file__).parents[1]
 T0 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
@@ -140,10 +142,6 @@ def totals_of(s: Snapshot) -> dict:
     }
 
 
-SYN_EXPECTED = {"claims": 218, "pct_upper_claims": 30.23, "pct_lower_claims": 23.26,
-                "pct_upper_paid": 10.62, "pct_lower_paid": 7.26}
-
-
 @pytest.fixture
 def fake_read(monkeypatch):
     """run_export reads this snapshot instead of the database."""
@@ -230,7 +228,7 @@ def _raw(s):
 
 def test_reconcile_passes_on_consistent_data():
     s = synthetic()
-    assert reconcile(_raw(s), s.totals, SYN_EXPECTED) == []
+    assert reconcile(_raw(s), s.totals) == []
 
 
 @pytest.mark.parametrize("tamper, needle", [
@@ -247,69 +245,248 @@ def test_reconcile_passes_on_consistent_data():
 def test_reconcile_detects_mismatches(tamper, needle):
     s = synthetic()
     tamper(s)
-    errs = reconcile(_raw(s), s.totals, SYN_EXPECTED)
+    errs = reconcile(_raw(s), s.totals)
     assert any(needle in e for e in errs), errs
-
-
-def test_reconcile_checks_expected_headline():
-    s = synthetic()
-    errs = reconcile(_raw(s), s.totals, {**SYN_EXPECTED, "pct_lower_paid": 7.27})
-    assert errs == ["headline ALL/ALL pct_lower_paid = 7.26, expected 7.27"]
-
-
-def test_packaged_expected_is_the_known_headline():
-    assert load_expected() | {"_comment": None} == {
-        "_comment": None, "claims": 2318304, "pct_upper_claims": 23.86,
-        "pct_lower_claims": 20.72, "pct_upper_paid": 7.78, "pct_lower_paid": 6.81}
 
 
 def test_reconciliation_failure_writes_nothing(tmp_path, fake_read):
     fake_read["snap"].totals["events_all"] = [(2, 23, Decimal("2100.50"))]
     dest = LocalDest(tmp_path / "data")
     with pytest.raises(ReconciliationError):
-        run_export(None, dest, expected=SYN_EXPECTED, now=T0)
+        run_export(None, dest, now=T0)
     assert not (tmp_path / "data").exists()
 
 
-def test_expected_mismatch_keeps_the_previous_manifest(tmp_path, fake_read):
+# ---------------------------------------------------------------------------- headline tolerance
+def _headline_with(rows: list[dict]) -> bytes:
+    from dw_etl.export.build import build_headline
+    return dumps(build_headline(rows))
+
+
+def _national(m, o1, o2, pm, p1, p2, period="ALL"):
+    """A national row: shares (2 dp) upper = (o1+o2)/(m+o1+o2), lower = o2/(...); same for $."""
+    return hl("ALL", period, m, o1, o2, 0, pm, p1, p2, "0")
+
+
+# 10,000 claims: upper 30.00 %, lower 20.00 % of claims; 10.00 % / 5.00 % of dollars
+BASE = dict(m=7000, o1=1000, o2=2000, pm="900000", p1="50000", p2="50000")
+
+
+def _hl(**over):
+    allall = {**BASE, **over.pop("allall", {})}
+    rows = [_national(**allall)]
+    for period, kw in over.items():
+        rows.append(_national(**{**BASE, **kw}, period=period.replace("_", "-")))
+    return _headline_with(rows)
+
+
+def test_tolerance_config_is_one_block():
+    assert (TOLERANCE.all_share_pt, TOLERANCE.closed_share_pt, TOLERANCE.open_share_pt) == (
+        Decimal("0.5"), Decimal("0.5"), Decimal("2.0"))
+    assert TOLERANCE.all_claims_max_drop == Decimal("0.01")
+    assert TOLERANCE.closed_periods == ("1986-89", "1990s", "2000s", "2010s")
+    assert TOLERANCE.open_periods == ("2020-26",)
+
+
+def test_national_figures_recompute_two_dp():
+    f = national_figures(_hl())["ALL"]
+    assert f == {"claims": 10000, "pct_upper_claims": Decimal("30.00"),
+                 "pct_lower_claims": Decimal("20.00"), "pct_upper_paid": Decimal("10.00"),
+                 "pct_lower_paid": Decimal("5.00")}
+
+
+@pytest.mark.parametrize("new", [
+    dict(),                                              # identical
+    dict(allall=dict(o2=2049)),                          # upper +0.33, lower +0.36 pt
+    dict(allall=dict(m=6950)),                           # claims -0.5 %, shares +0.11 pt
+])
+def test_within_tolerance(new):
+    assert compare(_hl(), _hl(**new)) == []
+
+
+def test_claims_growth_is_fine_but_a_drop_over_1pct_fails():
+    base = _hl(allall=dict(m=7000, o1=1000, o2=2000))
+    grown = _hl(allall=dict(m=7050, o1=1000, o2=2000))    # +0.5 %, shares move < 0.2 pt
+    assert compare(base, grown) == []
+    dropped = _hl(allall=dict(m=6890, o1=1000, o2=2000))  # 9,890: -1.1 %, shares move < 0.3 pt
+    diff = compare(base, dropped)
+    assert [(d["scope"], d["metric"]) for d in diff] == [("ALL/ALL", "claims")]
+    assert diff[0]["published"] == 10000 and diff[0]["new"] == 9890
+
+
+def test_outside_tolerance_all_share():
+    diff = compare(_hl(), _hl(allall=dict(o2=2100)))  # lower 20.00 -> 20.79 (+0.79)
+    assert [(d["scope"], d["metric"]) for d in diff] == [
+        ("ALL/ALL", "pct_upper_claims"), ("ALL/ALL", "pct_lower_claims")]
+    low = diff[1]
+    assert (low["published"], low["new"], low["limit"]) == (20.0, 20.79, 0.5)
+    assert low["delta"] == pytest.approx(0.79)
+
+
+def test_closed_period_uses_half_a_point():
+    base = _hl(**{"1990s": {}})
+    assert compare(base, _hl(**{"1990s": dict(o2=2040)})) == []      # lower +0.36
+    diff = compare(base, _hl(**{"1990s": dict(o2=2080)}))            # lower +0.71
+    assert {(d["scope"], d["metric"]) for d in diff} == {
+        ("ALL/1990s", "pct_upper_claims"), ("ALL/1990s", "pct_lower_claims")}
+    assert all(d["limit"] == 0.5 for d in diff)
+
+
+def test_open_period_uses_two_points():
+    base = _hl(**{"2020_26": {}})
+    assert compare(base, _hl(**{"2020_26": dict(o2=2200)})) == []    # lower +1.57 pt: allowed
+    diff = compare(base, _hl(**{"2020_26": dict(o2=2300)}))          # lower +2.33 pt
+    assert ("ALL/2020-26", "pct_lower_claims") in {(d["scope"], d["metric"]) for d in diff}
+    assert all(d["limit"] == 2.0 for d in diff)
+
+
+def test_state_rows_are_not_compared():
+    base = _headline_with([_national(**BASE), hl("TX", "ALL", 10, 0, 0, 0, "1", "0", "0", "0")])
+    new = _headline_with([_national(**BASE), hl("TX", "ALL", 5, 0, 5, 0, "1", "0", "1", "0")])
+    assert compare(base, new) == []
+
+
+def test_missing_period_row_is_a_change():
+    diff = compare(_hl(**{"1990s": {}}), _hl())
+    assert diff == [{"scope": "ALL/1990s", "metric": "row", "published": "present",
+                     "new": "missing", "delta": None, "limit": None}]
+
+
+def _publish_baseline(dest, fake_read, now=T0):
+    return run_export(None, dest, now=now)
+
+
+def test_export_within_tolerance_publishes(tmp_path, fake_read):
     dest = LocalDest(tmp_path)
-    first = run_export(None, dest, expected=SYN_EXPECTED, now=T0)
+    _publish_baseline(dest, fake_read)
+    res = run_export(None, dest, force=True, now=T0.replace(hour=13))
+    assert res.status == "success" and res.headline_diff == []
+    assert dest.get_manifest()["run_id"] == res.run_id
+
+
+def _move_headline(snap):
+    """National upper share of claims 30.2 -> ~37 %: far outside tolerance (reconciles)."""
+    for r in snap.headline:
+        if r["state"] == "ALL":
+            r.update(hl("ALL", r["period"], 130, 15, 70, 3, "160001.00", "6000.50",
+                        "13000.89", "10.00"))
+    for r in snap.headline:
+        if r["state"] == "LA":
+            r.update(hl("LA", r["period"], 30, 5, 40, 1, "60000.75", "1000.00", "4000.40", "0.00"))
+
+
+def test_export_outside_tolerance_fails_and_keeps_manifest(tmp_path, fake_read):
+    dest = LocalDest(tmp_path)
+    first = _publish_baseline(dest, fake_read)
     before = (tmp_path / "manifest.json").read_bytes()
-    with pytest.raises(ReconciliationError):
-        run_export(None, dest, expected={**SYN_EXPECTED, "claims": 1}, force=True,
-                   now=T0.replace(hour=13))
+    _move_headline(fake_read["snap"])
+    lc = LogConn()
+    with pytest.raises(HeadlineChangeError) as ei:
+        run_export(None, dest, log_conn=lc, force=True, now=T0.replace(hour=13))
+    assert "ALL/ALL pct_upper_claims" in str(ei.value) and "--accept-headline-change" in str(ei.value)
     assert (tmp_path / "manifest.json").read_bytes() == before
     assert dest.list_runs() == [first.run_id]
+    status, params, error, _ = lc.sql[-1][1]
+    assert status == "failed" and error.startswith("HeadlineChangeError")
+    assert {d["scope"] for d in params.obj["headline_diff"]} >= {"ALL/ALL"}
+
+
+def test_dry_run_reports_a_headline_change(tmp_path, fake_read):
+    dest = LocalDest(tmp_path)
+    _publish_baseline(dest, fake_read)
+    _move_headline(fake_read["snap"])
+    with pytest.raises(HeadlineChangeError):
+        run_export(None, dest, force=True, dry_run=True, now=T0.replace(hour=13))
+
+
+def test_accept_headline_change_publishes_and_logs(tmp_path, fake_read):
+    dest = LocalDest(tmp_path)
+    _publish_baseline(dest, fake_read)
+    _move_headline(fake_read["snap"])
+    lc = LogConn()
+    res = run_export(None, dest, log_conn=lc, force=True, accept_headline_change=True,
+                     now=T0.replace(hour=13))
+    assert res.status == "success" and res.headline_diff
+    assert dest.get_manifest()["run_id"] == res.run_id
+    status, params, _, _ = lc.sql[-1][1]
+    assert status == "success" and params.obj["headline_change_accepted"] is True
+
+
+def test_empty_destination_passes_with_warning(tmp_path, fake_read, caplog):
+    res = run_export(None, LocalDest(tmp_path), now=T0)
+    assert res.status == "success"
+    assert "nothing to compare the headline with" in caplog.text
+
+
+def test_unreadable_published_headline_fails_closed(tmp_path, fake_read):
+    dest = LocalDest(tmp_path)
+    first = _publish_baseline(dest, fake_read)
+    (tmp_path / first.run_id / "headline.json").unlink()
+    with pytest.raises(HeadlineChangeError, match="cannot read the published headline of run"):
+        run_export(None, dest, force=True, now=T0.replace(hour=13))
+    assert dest.get_manifest()["run_id"] == first.run_id
+    # a reviewed re-run may proceed
+    res = run_export(None, dest, force=True, accept_headline_change=True, now=T0.replace(hour=14))
+    assert dest.get_manifest()["run_id"] == res.run_id
+
+
+def test_legacy_full_manifest_is_a_valid_baseline(tmp_path, fake_read):
+    """The live manifest of run 20261201T124017Z-local still carries `files`."""
+    dest = LocalDest(tmp_path)
+    first = _publish_baseline(dest, fake_read)
+    (tmp_path / "manifest.json").write_bytes(
+        (tmp_path / first.run_id / "manifest.json").read_bytes())
+    res = run_export(None, dest, force=True, now=T0.replace(hour=13))
+    assert res.status == "success"
 
 
 # ---------------------------------------------------------------------------- local destination
 def test_local_export_writes_run_then_manifest(tmp_path, fake_read):
-    res = run_export(None, LocalDest(tmp_path), expected=SYN_EXPECTED, now=T0)
+    res = run_export(None, LocalDest(tmp_path), now=T0)
     assert res.status == "success" and res.run_id == "20261201T120000Z-local"
-    m = json.loads((tmp_path / "manifest.json").read_bytes())
+    public = (tmp_path / "manifest.json").read_bytes()
+    m = json.loads(public)
     validate("manifest", m)
+    assert set(m) == {"schema_version", "run_id", "generated_at", "data_as_of"}
     assert m["run_id"] == res.run_id
     assert m["data_as_of"]["last_successful_transform"] == "2026-11-30T15:56:34Z"
+    # the full manifest (file list + checksums) lives in the run
+    full = json.loads((tmp_path / res.run_id / "manifest.json").read_bytes())
+    validate("run_manifest", full)
+    assert {k: v for k, v in full.items() if k != "files"} == m
     import hashlib
-    for f in m["files"]:
+    for f in full["files"]:
         body = (tmp_path / res.run_id / f["path"]).read_bytes()
         assert len(body) == f["bytes"] and hashlib.sha256(body).hexdigest() == f["sha256"]
-    assert res.files == len(m["files"]) + 1
-    assert (tmp_path / res.run_id / "manifest.json").read_bytes() == (
-        tmp_path / "manifest.json").read_bytes()
+    assert {"manifest.json", "public-manifest.json"}.isdisjoint(f["path"] for f in full["files"])
+    assert res.files == len(full["files"]) + 1
+    # rollback copy: byte-identical to the public manifest
+    assert (tmp_path / res.run_id / "public-manifest.json").read_bytes() == public
+
+
+def test_rollback_copy_restores_a_clean_public_manifest(tmp_path, fake_read):
+    dest = LocalDest(tmp_path)
+    first = run_export(None, dest, now=T0)
+    run_export(None, dest, force=True, now=T0.replace(hour=13))
+    # rollback = copy data/<old>/public-manifest.json -> data/manifest.json
+    (tmp_path / "manifest.json").write_bytes(
+        (tmp_path / first.run_id / "public-manifest.json").read_bytes())
+    m = dest.get_manifest()
+    validate("manifest", m)
+    assert m["run_id"] == first.run_id
 
 
 def test_skip_when_destination_has_this_transform(tmp_path, fake_read):
     dest = LocalDest(tmp_path)
-    first = run_export(None, dest, expected=SYN_EXPECTED, now=T0)
-    again = run_export(None, dest, expected=SYN_EXPECTED, now=T0.replace(hour=13))
+    first = run_export(None, dest, now=T0)
+    again = run_export(None, dest, now=T0.replace(hour=13))
     assert again.status == "skipped" and again.run_id == first.run_id
-    forced = run_export(None, dest, expected=SYN_EXPECTED, force=True, now=T0.replace(hour=14))
+    forced = run_export(None, dest, force=True, now=T0.replace(hour=14))
     assert forced.status == "success" and dest.list_runs() == [first.run_id, forced.run_id]
 
 
 def test_dry_run_writes_nothing(tmp_path, fake_read):
-    res = run_export(None, LocalDest(tmp_path / "d"), expected=SYN_EXPECTED, dry_run=True, now=T0)
+    res = run_export(None, LocalDest(tmp_path / "d"), dry_run=True, now=T0)
     assert res.status == "success" and not (tmp_path / "d").exists()
 
 
@@ -329,18 +506,18 @@ def test_prune_after_export_local(tmp_path, fake_read):
     dest = LocalDest(tmp_path)
     ids = []
     for h in range(5):
-        ids.append(run_export(None, dest, expected=SYN_EXPECTED, force=True,
+        ids.append(run_export(None, dest, force=True,
                               now=T0.replace(hour=h)).run_id)
     assert dest.list_runs() == ids[-3:]
     (tmp_path / "unrelated").mkdir()
-    run_export(None, dest, expected=SYN_EXPECTED, force=True, now=T0.replace(hour=6))
+    run_export(None, dest, force=True, now=T0.replace(hour=6))
     assert (tmp_path / "unrelated").exists()
 
 
 def test_prune_never_deletes_the_run_the_manifest_points_to(tmp_path, fake_read):
     """A rollback pointed the manifest at an old run; a later export must not delete it."""
     dest = LocalDest(tmp_path)
-    ids = [run_export(None, dest, expected=SYN_EXPECTED, force=True,
+    ids = [run_export(None, dest, force=True,
                       now=T0.replace(hour=h)).run_id for h in range(3)]
 
     real_put = dest.put_manifest
@@ -352,7 +529,7 @@ def test_prune_never_deletes_the_run_the_manifest_points_to(tmp_path, fake_read)
         real_put(json.dumps(m).encode())
 
     dest.put_manifest = put_then_rollback
-    run_export(None, dest, expected=SYN_EXPECTED, force=True, now=T0.replace(hour=5))
+    run_export(None, dest, force=True, now=T0.replace(hour=5))
     assert ids[0] in dest.list_runs()
 
 
@@ -373,7 +550,7 @@ def s3():
 
 def test_s3_export_headers_prune_and_scope(s3, fake_read):
     dest = parse_dest("s3://site/data", s3_client=s3)
-    ids = [run_export(None, dest, expected=SYN_EXPECTED, force=True,
+    ids = [run_export(None, dest, force=True,
                       now=T0.replace(hour=h)).run_id for h in range(4)]
     assert dest.list_runs() == ids[1:]
     run = s3.head_object(Bucket="site", Key=f"data/{ids[-1]}/headline.json")
@@ -389,8 +566,46 @@ def test_s3_export_headers_prune_and_scope(s3, fake_read):
 
 def test_s3_skip_uses_existing_manifest(s3, fake_read):
     dest = parse_dest("s3://site/data", s3_client=s3)
-    run_export(None, dest, expected=SYN_EXPECTED, now=T0)
-    assert run_export(None, dest, expected=SYN_EXPECTED, now=T0.replace(hour=1)).status == "skipped"
+    run_export(None, dest, now=T0)
+    assert run_export(None, dest, now=T0.replace(hour=1)).status == "skipped"
+
+
+class DeniedS3:
+    """The exporter's view of the bucket: no GetObject."""
+    def get_object(self, **kw):
+        from botocore.exceptions import ClientError
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+
+
+def test_s3_reads_published_files_through_the_public_url(monkeypatch):
+    seen = []
+
+    class R:
+        def __init__(self, url):
+            self.status_code = 404 if "missing" in url else 200
+            self.content = b'{"run_id":"20261201T124017Z-local"}'
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return json.loads(self.content)
+
+    monkeypatch.setattr("requests.get", lambda url, timeout: seen.append(url) or R(url))
+    d = S3Dest("b", "data", client=DeniedS3(),
+               public_manifest_url="https://floods.example/data/manifest.json")
+    assert d.get_manifest() == {"run_id": "20261201T124017Z-local"}
+    assert d.get_run_file("20261201T124017Z-local", "headline.json") is not None
+    assert seen == ["https://floods.example/data/manifest.json",
+                    "https://floods.example/data/20261201T124017Z-local/headline.json"]
+    monkeypatch.setattr("requests.get", lambda url, timeout: R("missing"))
+    assert d.get_run_file("20261201T124017Z-local", "headline.json") is None
+
+
+def test_s3_without_get_or_public_url_fails_closed():
+    d = S3Dest("b", "data", client=DeniedS3())
+    with pytest.raises(PermissionError):
+        d.get_manifest()
 
 
 @pytest.mark.parametrize("url", ["s3://site/site", "s3://site/", "s3://site/database",
@@ -430,7 +645,7 @@ class LogConn:
 
 def test_run_logging_records_export(tmp_path, fake_read):
     lc = LogConn()
-    res = run_export(None, LocalDest(tmp_path), log_conn=lc, expected=SYN_EXPECTED, now=T0)
+    res = run_export(None, LocalDest(tmp_path), log_conn=lc, now=T0)
     assert res.run_id.endswith("-e77")
     assert "source) VALUES ('export')" in lc.sql[0][0]
     status, params, error, rid = lc.sql[-1][1]
@@ -440,7 +655,7 @@ def test_run_logging_records_export(tmp_path, fake_read):
 
 def test_run_logging_degrades(tmp_path, fake_read):
     res = run_export(None, LocalDest(tmp_path), log_conn=LogConn(fail=True),
-                     expected=SYN_EXPECTED, now=T0)
+                     now=T0)
     assert res.status == "success" and res.run_id.endswith("-local")
 
 
@@ -448,7 +663,7 @@ def test_failed_export_is_logged(tmp_path, fake_read):
     fake_read["snap"].totals["events_all"] = [(9, 9, Decimal(9))]
     lc = LogConn()
     with pytest.raises(ReconciliationError):
-        run_export(None, LocalDest(tmp_path), log_conn=lc, expected=SYN_EXPECTED, now=T0)
+        run_export(None, LocalDest(tmp_path), log_conn=lc, now=T0)
     assert lc.sql[-1][1][0] == "failed"
 
 
@@ -461,6 +676,28 @@ def test_nightly_is_a_noop_unless_enabled(monkeypatch):
     assert main(["export", "--nightly", "--dest", "s3://site/data"]) == 0
     monkeypatch.setenv("DW_EXPORT_ENABLED", "false")
     assert main(["export", "--nightly"]) == 0
+
+
+def test_cli_headline_change_exits_3_and_accept_flag_is_passed(monkeypatch):
+    from contextlib import nullcontext
+
+    from dw_etl.__main__ import main
+
+    seen = {}
+
+    def fake_run(*a, **kw):
+        seen.update(kw)
+        if not kw["accept_headline_change"]:
+            raise HeadlineChangeError("headline outside tolerance", [])
+        return export.Result("success", run_id="20261201T120000Z-e1")
+
+    monkeypatch.setattr("psycopg.connect", lambda *a, **k: nullcontext(object()))
+    monkeypatch.setattr("dw_etl.load.try_lock", lambda conn, name: True)
+    monkeypatch.setattr(export, "run_export", fake_run)
+    assert main(["export", "--dest", "file:///tmp/x", "--dry-run"]) == 3
+    assert main(["export", "--dest", "file:///tmp/x", "--dry-run",
+                 "--accept-headline-change"]) == 0
+    assert seen["accept_headline_change"] is True
 
 
 # ---------------------------------------------------------------------------- TypeScript types
@@ -479,11 +716,11 @@ def test_integration_real_warehouse_to_temp_dir(tmp_path):
 
     with psycopg.connect(DSN) as conn:
         snap = export.read_snapshot(conn)
-    raw, _manifest = prepare(copy.deepcopy(snap), "20261201T000000Z-local", T0, load_expected())
+    raw = prepare(copy.deepcopy(snap), "20261201T000000Z-local", T0).raw
     with psycopg.connect(DSN) as conn:
-        res = run_export(conn, LocalDest(tmp_path), expected=load_expected(), now=T0)
+        res = run_export(conn, LocalDest(tmp_path), now=T0)
     assert res.status == "success" and res.over_target == []
-    m = json.loads((tmp_path / "manifest.json").read_bytes())
+    m = json.loads((tmp_path / res.run_id / "manifest.json").read_bytes())
     assert {f["path"] for f in m["files"]} == set(raw)
     h = json.loads((tmp_path / res.run_id / "headline.json").read_bytes())
     c = {k: i for i, k in enumerate(h["columns"])}
