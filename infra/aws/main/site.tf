@@ -59,60 +59,49 @@ resource "aws_s3_bucket_ownership_controls" "site" {
   }
 }
 
-data "aws_iam_policy_document" "site" {
-  statement {
-    sid       = "CloudFrontReadObjects"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.site.arn}/*"]
-    principals {
-      type        = "Service"
-      identifiers = ["cloudfront.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.site.arn]
-    }
-  }
+# Built with jsonencode, not an aws_iam_policy_document data source: a data source that reads the
+# distribution is deferred to apply time whenever the distribution has pending changes, which made
+# every distribution update also show this policy as "(known after apply)".
+locals {
+  cloudfront_source_arn = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.site.arn } }
 
-  # Lets S3 answer 404 (not 403) for missing keys, so /data/missing.json is a real 404. Listing
-  # is not reachable through the distribution: no query strings are forwarded and the bucket
-  # root is never an origin path (site -> /site/..., data -> /data/...).
-  statement {
-    sid       = "CloudFrontListForReal404"
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.site.arn]
-    principals {
-      type        = "Service"
-      identifiers = ["cloudfront.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.site.arn]
-    }
-  }
-
-  statement {
-    sid       = "DenyNonTLS"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.site.arn, "${aws_s3_bucket.site.arn}/*"]
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
+  site_bucket_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "CloudFrontReadObjects"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.site.arn}/*"
+        Condition = local.cloudfront_source_arn
+      },
+      {
+        # Lets S3 answer 404 (not 403) for missing keys, so /data/missing.json is a real 404.
+        # Listing is not reachable through the distribution: no query strings are forwarded and
+        # the bucket root is never an origin path (site -> /site/..., data -> /data/...).
+        Sid       = "CloudFrontListForReal404"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:ListBucket"
+        Resource  = aws_s3_bucket.site.arn
+        Condition = local.cloudfront_source_arn
+      },
+      {
+        Sid       = "DenyNonTLS"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = ["${aws_s3_bucket.site.arn}/*", aws_s3_bucket.site.arn]
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      },
+    ]
+  })
 }
 
 resource "aws_s3_bucket_policy" "site" {
   bucket = aws_s3_bucket.site.id
-  policy = data.aws_iam_policy_document.site.json
+  policy = local.site_bucket_policy
 
   depends_on = [aws_s3_bucket_public_access_block.site]
 }

@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-11-30):** M0 merged. M1 infrastructure applied on `*.cloudfront.net`; the custom domain (second apply) is pending DNS validation. No site content yet.
+**Status (2026-12-01):** M0 merged. M1 infrastructure live: `https://floods.alexkholland.dev` serves a placeholder page through CloudFront. Next: M2 (export) and M3 (app).
 
 ## Architecture (planned)
 ```

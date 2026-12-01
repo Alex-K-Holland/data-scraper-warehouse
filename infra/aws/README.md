@@ -3,6 +3,9 @@
 Phase 3 M1. Private S3 bucket → CloudFront (OAC) → `floods.alexkholland.dev`, plus the exporter
 user (M2) and a read-only role for routine inspection. Design: [`docs/website.md`](../../docs/website.md).
 
+**Status (2026-12-01): live.** Both phases applied; `https://floods.alexkholland.dev` serves the
+placeholder page. **Every `main` plan/apply now needs `-var enable_custom_domain=true`** (see below).
+
 ```
 bootstrap/   state bucket floods-tfstate-<account_id> (its own state lives in it: bootstrap/terraform.tfstate)
 main/        everything else (state: main/terraform.tfstate)
@@ -55,6 +58,12 @@ terraform plan -var enable_custom_domain=true
    Keep passing `-var enable_custom_domain=true` from then on (or set it in a git-ignored
    `terraform.tfvars`), otherwise a later plan would remove the alias.
 
+Done 2026-12-01: ACM `ISSUED` 12:17 UTC; plan 2 was exactly 1 add / 1 change / 0 destroy; the
+distribution redeployed in ~3 min. The site bucket policy is built with `jsonencode` from the
+distribution ARN rather than an `aws_iam_policy_document` data source: a data source that reads
+the distribution is deferred to apply time whenever the distribution has pending changes, so
+every distribution update also showed the (unchanged) policy as "known after apply".
+
 ## What main creates
 | Resource | Notes |
 |---|---|
@@ -69,10 +78,29 @@ terraform plan -var enable_custom_domain=true
 | IAM user `/svc/dw-etl-exporter` | no console, **no access key in Terraform**; policy: Put/Delete on `data/*`, ListBucket with `s3:prefix` like `data/*`. |
 | IAM role `claude-readonly` | trusted only for `aws:PrincipalArn` = the admin role (`role/managed/AccountFullAccessRole`); `ReadOnlyAccess` + deny `GetObject` on state objects; 1 h sessions. |
 
-Checkov (3.4.12): 0 failed; 18 deliberate skips, each justified inline (`#checkov:skip=…`)
+Checkov (3.4.12): 0 failed (98 passed); 18 deliberate skips, each justified inline (`#checkov:skip=…`)
 — WAF, access logs, replication, KMS, versioning (site), event notifications, origin failover,
 geo restriction, HSTS preload, default-cert TLS floor (only before the custom domain), IAM user
 (no OIDC under the SCP), policy on a user (no IAM groups under the SCP).
+
+## Verification (2026-12-01)
+| Check | Result |
+|---|---|
+| `https://floods.alexkholland.dev/` and `https://<dist>.cloudfront.net/` | 200, `text/html`, `cache-control: max-age=60`, HSTS / nosniff / frame DENY / referrer / CSP |
+| `/some/route` | 200, serves `index.html` (CloudFront Function) |
+| `/data/missing.json`, `/missing.js` | 404 (not rewritten; real 404 via `s3:ListBucket`) |
+| `http://…` | 301 → https |
+| direct S3 object URL | 403 |
+| TLS on the custom domain | ACM cert (Amazon RSA 2048), TLS 1.2 accepted, TLS 1.1 refused |
+| `dw-etl-exporter` (policy simulator, with `aws:RequestedRegion`) | Put/Delete `data/*` and List `data/` allowed; `site/` writes, any GetObject, CloudFront actions denied |
+| `alex-ro` | reads allowed; `GetObject` on state objects explicitly denied |
+| `plan -var enable_custom_domain=true` after apply | no changes |
+
+`iam simulate-principal-policy` must be given `--context-entries ContextKeyName=aws:RequestedRegion,ContextKeyValues=us-east-2,ContextKeyType=string`;
+without it the Region SCP makes every regional action look like an `explicitDeny`.
+
+Placeholder upload (M1 only; the real upload comes with M3):
+`aws s3 cp index.html s3://floods-site-<id>/site/index.html --profile alex --content-type "text/html; charset=utf-8" --cache-control "max-age=60"`.
 
 ## Rollback
 - **Custom domain:** plan with `enable_custom_domain=false` (removes alias + viewer cert, keeps the
