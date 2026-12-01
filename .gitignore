@@ -14,7 +14,7 @@ __pycache__/
 .pgpass
 
 # Data & backups (never commit)
-data/
+/data/
 raw/
 *.dump
 *.parquet

@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-01):** M0 merged. M1 infrastructure live: `https://floods.alexkholland.dev` serves a placeholder page through CloudFront. Next: M2 (export) and M3 (app).
+**Status (2026-12-01):** M0 and M1 merged; `https://floods.alexkholland.dev` serves a placeholder page through CloudFront. M2 (export) built and run once by hand: `data/` holds run `20261201T124017Z-local` (PR open). M3 (app) on a stacked branch.
 
 ## Architecture (planned)
 ```
@@ -33,6 +33,102 @@ warehouse mart.* ──export step (M2)──▶ static JSON/CSV ──▶ priva
 - **Identities:** `dw-etl-exporter` (IAM user, write/delete/list under `data/` only, no keys in
   Terraform) for the M2 export; `claude-readonly` role (profile `alex-ro`) for routine reads.
 - Runbook, outputs and rollback: [`infra/aws/README.md`](../infra/aws/README.md).
+
+## M2: static data export (`dw-etl export`, `src/dw_etl/export/`)
+Reads `mart.*` as `analyst_ro` in one `REPEATABLE READ` read-only snapshot and writes an
+immutable run, then the manifest:
+
+```
+data/
+  manifest.json                 Cache-Control: public, max-age=60        (written last)
+  <run_id>/                     Cache-Control: public, max-age=31536000, immutable
+    headline.json               mv_outside_state_period, all rows incl. ALL rollups
+    counties.json               fips5 -> [county_name, state_code]
+    county_year/index.json      years (+ is_reliable_period, rows) and per-metric min/max
+    county_year/<year>.json     mv_county_year_flood for one loss year
+    disasters/index.json        v_disaster_claims, flood-relevant only (+ relevance reason)
+    disasters/<number>.json     mv_disaster_county_claims, only declarations with claims
+    events.json                 mv_undeclared_flood_events, all statuses + default_filter
+```
+
+**Data contract** (schema_version 1; JSON Schemas in `src/dw_etl/export/schemas/`, TypeScript
+types generated into `web/src/data/types.ts` by `python -m dw_etl.export.gen_ts`; a test fails
+if they are stale):
+- Tables are `{"columns": [...], "rows": [[...], ...]}`; the column list is the schema's `const`,
+  so the order is fixed per schema version. `counties.json` is a map; the indexes are objects.
+- **Money:** nominal US dollars, rounded half-up to whole dollars. **Shares:** exactly as the MVs
+  publish them (percent, 1 dp), so the site shows the headline's numbers; `null` when the
+  denominator is 0. **Dates:** `YYYY-MM-DD`; timestamps ISO 8601 UTC (`Z`).
+- `manifest.json`: `schema_version`, `run_id`, `generated_at`, `data_as_of` (from
+  `v_data_freshness`: last successful transform + per dataset FEMA `lastRefresh`, last ingest,
+  record counts) and `files` (path relative to `data/<run_id>/`, bytes, sha256, rows).
+- The client reads `/data/manifest.json`, then `/data/<run_id>/<path>`; run files never change, so
+  they are cached per run.
+- `run_id` = `YYYYMMDDTHHMMSSZ-e<meta.etl_runs run_id>` when the run is logged, `-local` when it
+  could not be (a workstation run as `analyst_ro`).
+
+**Checks before anything is written** (any failure aborts; no files, no manifest):
+1. Every file validates against its schema.
+2. Reconciliation on the serialized bytes against independent SQL aggregates: county_year rows and
+   sums per year and overall = `mv_county_year_flood`; disaster files = `mv_disaster_county_claims`
+   per declaration and overall, and = `disasters/index.json` claims; events = the MV; headline
+   rows = the MV, state rows sum to ALL/ALL, published 1-dp shares = shares recomputed from the
+   file; every fips is in `counties.json`. Dollar sums may differ by ≤ $0.50 per row (rounding).
+3. Headline ALL/ALL = the **pinned figures** in `src/dw_etl/export/expected.json` (2,318,304
+   claims; upper 23.86% / lower 20.72% of claims; 7.78% / 6.81% of dollars, recomputed to 2 dp).
+   A FEMA reload that moves them stops the export until someone reviews the new numbers and
+   updates the file (or points `DW_EXPORT_EXPECTED` at a reviewed copy). Deliberate: nothing
+   changes the public headline without a human looking at it.
+
+**Run:**
+```bash
+# workstation (PG* env for the warehouse, AWS_PROFILE=alex; needs botocore[crt] for aws login)
+dw-etl export --dest file:///tmp/floods-data --dry-run    # build + check, write nothing
+dw-etl export --dest file:///path/to/web/public-data      # local, e.g. for the Vite dev server
+AWS_PROFILE=alex dw-etl export --dest s3://floods-site-<account_id>/data
+```
+- `--force` exports even if the destination already holds the latest transform (otherwise the
+  run is `skipped`: the current manifest's `data_as_of.last_successful_transform` equals
+  `v_data_freshness`'s). `--keep N` (default 3). `--expected PATH`.
+- Reader: `DW_EXPORT_DSN` (default `user=analyst_ro`, rest from `PG*`). Run logging:
+  `meta.etl_runs` with `source = 'export'` on the `PG*` connection (`etl_writer` on CT 220); it
+  degrades to a warning when it can't write (as `analyst_ro`, which has no access to `meta`). No
+  migration was needed: `source` is free text and the statuses are the existing ones.
+  `rows_loaded` stays NULL and the transform's change check ignores `export` rows.
+- **Nightly (CT 220):** `dw-etl-daily.sh` runs `dw-etl export --nightly` after the transform. It
+  does nothing unless `DW_EXPORT_ENABLED=true`, and is `skipped` unless a new transform
+  succeeded since the last export (so a failed export catches up the next night). Needs, in
+  `/etc/dw-etl.env` (root:etl 0640): `DW_EXPORT_DEST`, `DW_EXPORT_PUBLIC_MANIFEST_URL` (the
+  exporter has no `GetObject`, so it reads the live manifest through CloudFront), the exporter's
+  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `AWS_REGION=us-east-2`; plus a `pg_hba` line for
+  `analyst_ro` from CT 220 and an `analyst_ro` entry in `~etl/.pgpass`; plus `pip install` of
+  the new dependencies (`jsonschema`, `boto3`) in `/opt/etl/.venv`. See `dw-etl.env.example`.
+
+**Prune:** after the manifest is written, delete run prefixes beyond the 3 newest (by the
+timestamp in the run_id). The run the manifest points to (re-read after writing) is never
+deleted. Only names matching the run_id pattern are touched; other keys under `data/` are left
+alone. The S3 destination refuses any prefix outside `data/`.
+
+**Rollback:** point the manifest back at an earlier run that still exists (`aws s3 ls
+s3://floods-site-<account_id>/data/`). Each run carries a copy of its own manifest
+(`data/<run_id>/manifest.json`, not listed in `files`), so it is one server-side copy with the
+manifest headers:
+```bash
+aws s3 cp s3://floods-site-<account_id>/data/<old_run_id>/manifest.json \
+  s3://floods-site-<account_id>/data/manifest.json --profile alex \
+  --metadata-directive REPLACE --content-type application/json --cache-control "public, max-age=60"
+```
+(The first run, `20261201T124017Z-local`, predates the copy; it is the only run so far.)
+Viewers switch within 60 s. **Set `DW_EXPORT_ENABLED=false` first**, or the next nightly export
+writes a new manifest. Prune keeps whatever the manifest points to.
+
+**First run (2026-12-01, workstation, `analyst_ro` → `s3://…/data`, profile `alex`):** run
+`20261201T124017Z-local`, 1,757 files (1 manifest, headline, counties, county_year index + 64
+years, disasters index + 1,687 declarations, events), 5.47 MB raw / 1.41 MB gzipped, upload 20 s.
+Largest: `events.json` 1,236 KB (191 KB gzipped); `manifest.json` 226 KB (84 KB gzipped). Every
+file is under the 500 KB gzipped target. Verified through `https://floods.alexkholland.dev`:
+manifest 200 `public, max-age=60`; `headline.json` 200 `public, max-age=31536000, immutable`
+(brotli from CloudFront), sha256 = manifest; a missing run file and `/data/missing.json` 404.
 
 ## Milestones
 | | Scope |

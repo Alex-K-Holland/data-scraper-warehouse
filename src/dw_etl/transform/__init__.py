@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 # The last real (non-skipped) transform, and the staging rows changed by ingestion runs that
 # were still unfinished when it started: a run that began before it but kept committing pages
 # afterwards still counts. Pruned rows count too (a prune can delete with rows_loaded = 0).
+# Export runs (source 'export') read mart only and never change staging.
 LAST_TRANSFORM_AND_CHANGES = """
 WITH last AS (
     SELECT run_id, status, started_at FROM meta.etl_runs
@@ -23,7 +24,7 @@ SELECT last.run_id, last.status,
        (SELECT coalesce(sum(coalesce(r.rows_loaded, 0)
                             + coalesce((r.params->>'pruned')::bigint, 0)), 0)
           FROM meta.etl_runs r
-         WHERE r.source <> 'transform'
+         WHERE r.source NOT IN ('transform', 'export')
            AND coalesce(r.finished_at, 'infinity') > last.started_at)
   FROM last
 """
