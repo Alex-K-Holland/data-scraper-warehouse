@@ -130,6 +130,30 @@ file is under the 500 KB gzipped target. Verified through `https://floods.alexkh
 manifest 200 `public, max-age=60`; `headline.json` 200 `public, max-age=31536000, immutable`
 (brotli from CloudFront), sha256 = manifest; a missing run file and `/data/missing.json` 404.
 
+## M3: web skeleton (`web/`)
+Vite 8 + React 19 + TypeScript 6.0 (typescript-eslint supports < 6.1) + React Router 8, ESLint,
+Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md).
+- **Data client:** `/data/manifest.json`, then `/data/<run_id>/<path>`, each file fetched once
+  per run; on a 404 the manifest is re-read once (the run was pruned while a tab stayed open).
+- **Pages:** Home (lead sentence with the lower–upper range for claims and dollars since 1986;
+  period range chart with its data table; state table sortable, small cells greyed, period
+  selector; "how to read this"), Methodology (from the vault note), placeholders for Map,
+  Disasters, Undeclared floods; 404 page. Footer: data date from the manifest, FEMA attribution
+  and disclaimer, GitHub link placeholder.
+- **Build (2026-12-01):** main chunk 346 KB (109 KB gzipped), chart chunk (Plot + d3, lazy)
+  277 KB (93 KB gzipped), CSS 5 KB.
+- **CSP finding:** the production CSP needs **no relaxation**. Observable Plot appends a
+  `<style>` element to every SVG, which `style-src 'self'` blocks (`style-src-elem`; verified
+  with a control build: 2 violations on the home page). The app removes it before the SVG is
+  attached and ships the same rules in `styles.css`; Plot's other styles go through CSSOM, which
+  CSP doesn't restrict. `npm run csp-check` (headless Chrome against `npm run preview`, which
+  sends the production headers) reports no console errors, violations or failed requests on
+  `/`, `/methodology`, `/map`, `/disasters`, `/undeclared-floods` and a 404 route, including
+  while hovering the chart. No Terraform change.
+- **Deploy:** `web/scripts/deploy.sh` (written, not yet run): hashed assets immutable,
+  `index.html` `max-age=60` uploaded last, never touches `data/`, `--dry-run`. Rollback:
+  re-upload the saved previous `index.html`.
+
 ## Milestones
 | | Scope |
 |---|---|

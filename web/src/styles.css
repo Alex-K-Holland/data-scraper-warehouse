@@ -1,0 +1,373 @@
+/* Site styles. No external fonts or CDNs (CSP is 'self' only): system font stack. */
+:root {
+  color-scheme: light;
+  --surface-0: #f7f7f5;
+  --surface-1: #ffffff;
+  --border: #dcdcd8;
+  --grid: #e6e6e3;
+  --text-primary: #191919;
+  --text-secondary: #5c5c5c;
+  --text-muted: #767676;
+  --link: #1757ac;
+  --focus: #1b64be;
+  --series-1: #257de0; /* claims */
+  --series-2: #f47230; /* dollars */
+  --aside-bg: #eef4fc;
+  --small-cell: #8a8a8a;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-0: #121212;
+    --surface-1: #191919;
+    --border: #383838;
+    --grid: #2e2e2e;
+    --text-primary: #efefef;
+    --text-secondary: #b4b4b4;
+    --text-muted: #9c9c9c;
+    --link: #84b9f3;
+    --focus: #84b9f3;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --aside-bg: #1c2633;
+    --small-cell: #7a7a7a;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  font-family: var(--font);
+  font-size: 100%;
+  line-height: 1.55;
+  color: var(--text-primary);
+  background: var(--surface-0);
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+main {
+  flex: 1;
+}
+/* Focus is moved to <main> programmatically on navigation; it is not an interactive control. */
+main:focus,
+main:focus-visible {
+  outline: none;
+}
+.wrap {
+  width: 100%;
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+a {
+  color: var(--link);
+}
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+h1 {
+  font-size: clamp(1.6rem, 3.5vw, 2.2rem);
+  line-height: 1.2;
+  margin: 1.5rem 0 1rem;
+}
+h2 {
+  font-size: 1.35rem;
+  margin: 2.25rem 0 0.75rem;
+}
+.lead {
+  font-size: 1.15rem;
+  max-width: 48rem;
+}
+.note {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  max-width: 48rem;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Skip link */
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -3rem;
+  background: var(--surface-1);
+  padding: 0.5rem 0.75rem;
+  border: 2px solid var(--focus);
+  z-index: 10;
+}
+.skip-link:focus {
+  top: 0.5rem;
+}
+
+/* Header / nav */
+.site-header {
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+.site-header .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+.site-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.site-header ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.site-header nav a {
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 0.25rem 0;
+  border-bottom: 2px solid transparent;
+}
+.site-header nav a:hover {
+  color: var(--text-primary);
+}
+.site-header nav a[aria-current="page"] {
+  color: var(--text-primary);
+  border-bottom-color: var(--series-1);
+}
+
+/* Footer */
+.site-footer {
+  margin-top: 3rem;
+  background: var(--surface-1);
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.site-footer .wrap {
+  padding-top: 1rem;
+  padding-bottom: 1.5rem;
+}
+.site-footer p {
+  margin: 0.35rem 0;
+}
+
+/* How to read */
+.how-to-read {
+  background: var(--aside-bg);
+  border-left: 4px solid var(--series-1);
+  padding: 0.75rem 1.25rem;
+  margin: 1.5rem 0;
+  max-width: 48rem;
+}
+.how-to-read h2 {
+  font-size: 1.05rem;
+  margin: 0.25rem 0 0.5rem;
+}
+.how-to-read ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.how-to-read li {
+  margin: 0.35rem 0;
+}
+
+/* Chart */
+.chart {
+  margin: 0 0 1rem;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  padding: 1rem;
+}
+.chart figcaption {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.swatch {
+  display: inline-block;
+  width: 1.25rem;
+  height: 2px;
+  border-radius: 1px;
+}
+.swatch-1 {
+  background: var(--series-1);
+}
+.swatch-2 {
+  background: var(--series-2);
+}
+.dot-hollow,
+.dot-filled {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--text-secondary);
+}
+.dot-filled {
+  background: var(--text-secondary);
+}
+/* The rules Plot would inject in its own <style> element (removed for the CSP). */
+.plot-chart svg {
+  --plot-background: var(--surface-1);
+  display: block;
+  height: auto;
+  max-width: 100%;
+  overflow: visible;
+}
+.plot-chart svg text,
+.plot-chart svg tspan {
+  white-space: pre;
+}
+.plot-chart [aria-label="x-grid"] {
+  stroke: var(--grid);
+  stroke-opacity: 1;
+}
+
+/* Tables */
+.table-scroll {
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9rem;
+  background: var(--surface-1);
+  font-variant-numeric: tabular-nums;
+}
+table.compact {
+  width: auto;
+  min-width: min(100%, 36rem);
+}
+caption {
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  padding: 0.25rem 0 0.5rem;
+  caption-side: top;
+}
+th,
+td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+thead th {
+  border-bottom: 2px solid var(--border);
+  font-weight: 600;
+  white-space: nowrap;
+}
+tbody th {
+  font-weight: 500;
+}
+.num {
+  text-align: right;
+}
+tr.total th,
+tr.total td {
+  font-weight: 700;
+}
+tr.small-cell th,
+tr.small-cell td {
+  color: var(--small-cell);
+}
+thead button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+thead button:hover {
+  text-decoration: underline;
+}
+.sort-mark {
+  font-size: 0.75em;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+select {
+  font: inherit;
+  padding: 0.25rem 0.4rem;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+/* Methodology */
+.prose {
+  max-width: 48rem;
+}
+.prose dt {
+  font-weight: 600;
+  margin-top: 0.75rem;
+}
+.prose dd {
+  margin-left: 1.25rem;
+}
+.toc {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  padding: 0.5rem 1.25rem;
+  margin: 1rem 0 1.5rem;
+}
+.toc ol {
+  margin: 0.25rem 0;
+}
+
+@media (max-width: 40rem) {
+  th,
+  td {
+    padding: 0.35rem 0.4rem;
+  }
+  .chart {
+    padding: 0.5rem;
+  }
+}

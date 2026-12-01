@@ -41,3 +41,7 @@ crash.log
 # Web app (web/)
 node_modules/
 web/dist/
+
+# Local website export for the Vite dev server (dw-etl export --dest file://$PWD/.data-export)
+.data-export/
+.deploy-history/
