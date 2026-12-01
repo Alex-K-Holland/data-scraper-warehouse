@@ -4,7 +4,8 @@ Phase 3 M1. Private S3 bucket → CloudFront (OAC) → `floods.alexkholland.dev`
 user (M2) and a read-only role for routine inspection. Design: [`docs/website.md`](../../docs/website.md).
 
 **Status (2026-12-01): live.** Both phases applied; `https://floods.alexkholland.dev` serves the
-placeholder page. **Every `main` plan/apply now needs `-var enable_custom_domain=true`** (see below).
+placeholder page. `enable_custom_domain` now defaults to `true`, so a plain `terraform plan` matches
+the live distribution ("No changes", 2026-12-01).
 
 ```
 bootstrap/   state bucket floods-tfstate-<account_id> (its own state lives in it: bootstrap/terraform.tfstate)
@@ -44,8 +45,7 @@ No state, plan or `.tfvars` files are committed (`.gitignore`). Save plans outsi
 ```bash
 cd infra/aws/main
 terraform init -backend-config="bucket=$B"
-terraform plan                       # enable_custom_domain = false (default)
-terraform plan -var enable_custom_domain=true
+terraform plan                       # enable_custom_domain = true (default since 2026-12-01)
 ```
 
 **Two-phase custom domain** (DNS is in Cloudflare, not managed here):
@@ -55,8 +55,8 @@ terraform plan -var enable_custom_domain=true
    `<distribution>.cloudfront.net`. Wait until ACM shows `ISSUED`.
 3. `enable_custom_domain = true`: `aws_acm_certificate_validation` + alias + viewer certificate
    (`sni-only`, `TLSv1.2_2021`). Expected plan: 1 to add, 1 to change (distribution), 0 to destroy.
-   Keep passing `-var enable_custom_domain=true` from then on (or set it in a git-ignored
-   `terraform.tfvars`), otherwise a later plan would remove the alias.
+   The default is now `true` (flipped after go-live; the code-only change planned "No changes").
+   A fresh environment would run step 1 with `-var enable_custom_domain=false`.
 
 Done 2026-12-01: ACM `ISSUED` 12:17 UTC; plan 2 was exactly 1 add / 1 change / 0 destroy; the
 distribution redeployed in ~3 min. The site bucket policy is built with `jsonencode` from the
@@ -95,6 +95,7 @@ geo restriction, HSTS preload, default-cert TLS floor (only before the custom do
 | `dw-etl-exporter` (policy simulator, with `aws:RequestedRegion`) | Put/Delete `data/*` and List `data/` allowed; `site/` writes, any GetObject, CloudFront actions denied |
 | `alex-ro` | reads allowed; `GetObject` on state objects explicitly denied |
 | `plan -var enable_custom_domain=true` after apply | no changes |
+| plain `plan` after flipping the default to `true` | no changes |
 
 `iam simulate-principal-policy` must be given `--context-entries ContextKeyName=aws:RequestedRegion,ContextKeyValues=us-east-2,ContextKeyType=string`;
 without it the Region SCP makes every regional action look like an `explicitDeny`.
@@ -103,7 +104,7 @@ Placeholder upload (M1 only; the real upload comes with M3):
 `aws s3 cp index.html s3://floods-site-<id>/site/index.html --profile alex --content-type "text/html; charset=utf-8" --cache-control "max-age=60"`.
 
 ## Rollback
-- **Custom domain:** plan with `enable_custom_domain=false` (removes alias + viewer cert, keeps the
+- **Custom domain:** plan with `-var enable_custom_domain=false` (removes alias + viewer cert, keeps the
   certificate); remove the `floods` CNAME in Cloudflare.
 - **Content:** the site is static; re-upload the previous build (`site/`) and invalidate `/*`.
 - **Infrastructure:** both buckets have `prevent_destroy`; removing them is a deliberate two-step
