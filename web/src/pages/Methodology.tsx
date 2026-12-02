@@ -199,10 +199,13 @@ export function Methodology() {
           from 1986 on; events in a designation gap are flagged.
         </li>
         <li>
-          On the <Link to="/map">map</Link>, county-years with fewer than ten claims are greyed,
-          county-years in a designation gap are hatched, and years before 1986 are marked as less
-          reliable. One color scale serves all years. Puerto Rico and the other territories are
-          not on the map and are listed in a table below it.
+          The <Link to="/map">map</Link> shows by default the share of each county's claims
+          outside a declared flood disaster (lower bound; the upper bound is an option) on a fixed
+          0–100% scale; claim and dollar counts are options with their own fixed scales. County-years
+          with fewer than ten claims are greyed and get no share, county-years in a designation
+          gap are hatched, and years before 1986 are marked as less reliable. The latest year is
+          incomplete and reads high until declarations and claims catch up. Puerto Rico and the
+          other territories are not on the map and are listed in a table below it.
         </li>
         <li>
           The <Link to="/disasters">declarations list</Link> shows flood-related declarations

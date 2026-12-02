@@ -18,9 +18,11 @@ import {
   formatUSDRange,
   isFips,
   isMetric,
-  makeBins,
+  binsFor,
   mapYears,
-  metricMax,
+  MIN_SHARE_TOP_CLAIMS,
+  isShare,
+  yearTotals,
   metricValue,
   parseYear,
   shares,
@@ -28,7 +30,7 @@ import {
   type CountyYearRec,
   type MetricKey,
 } from "../lib/countyYear";
-import { formatCount, formatPctRange, formatUSDCompact } from "../lib/format";
+import { formatCount, formatDate, formatPctRange, formatUSDCompact } from "../lib/format";
 import { STATE_FIPS, loadGeo } from "../lib/geo";
 import { useTitle } from "../lib/site";
 import { stateName } from "../lib/states";
@@ -80,6 +82,54 @@ export function CountyDetails({
       {r.in_designation_gap && <p className="tip-flag">In a designation gap: FEMA has no designation record for this county for 10+ years around this date.</p>}
       {year < RELIABLE_FROM && <p className="tip-flag">Before 1986: less reliable.</p>}
     </>
+  );
+}
+
+/**
+ * Median days from a flood's start to FEMA's major-disaster declaration, flood-relevant DRs with
+ * incidents in 2021–25 (core.dim_disaster, checked 2026-12-02; p90 115 days).
+ */
+const DR_LAG_MEDIAN_DAYS = 62;
+
+/** Why the latest (open) year looks the way it does; figures from the data, not hard-coded. */
+function OpenYearNote({ year, rows }: { year: number; rows: CountyYearRec[] }) {
+  const m = useData("manifest", () => data.manifest());
+  const prev = useData(`cy-${year - 1}`, () => data.countyYear(year - 1));
+  const t = yearTotals(rows);
+  const p = prev.state === "ready" ? yearTotals(countyYearRecords(prev.value)) : null;
+  const claimsAsOf =
+    m.state === "ready" ? m.value.data_as_of.datasets.find((d) => d.dataset === "NfipClaims")?.fema_last_refresh : null;
+  if (!t.claims) return null;
+  return (
+    <div className="note warn open-year">
+      <p>
+        <strong>{year} is not complete.</strong> The data runs to FEMA's claims update of{" "}
+        {formatDate(claimsAsOf)}. So far {formatCount(t.claims)} claims, of which{" "}
+        {formatPctRange(t.lower, t.upper)} fell outside a declared flood disaster: a much higher
+        share than in years with a large declared flood (under 10% in 2017 and 2024), for three
+        reasons.
+      </p>
+      <ul>
+        <li>
+          No large declared flood yet: most of this year's claims come from local floods that
+          FEMA has not declared, and such counties show up as 100% outside. Years without a big
+          declared event always look like this
+          {p?.lower != null && (
+            <>
+              {" "}
+              ({year - 1}: {formatPctRange(p.lower, p.upper)} of {formatCount(p.claims)} claims)
+            </>
+          )}
+          .
+        </li>
+        <li>
+          Declarations come later: FEMA declares a major disaster a median of{" "}
+          {DR_LAG_MEDIAN_DAYS} days after a flood begins. Claims from recent floods may still be
+          matched when a declaration follows; the shares then fall.
+        </li>
+        <li>Claims keep arriving for months after a flood, so the counts will grow.</li>
+      </ul>
+    </div>
   );
 }
 
@@ -167,7 +217,8 @@ function MapView({
     [cy],
   );
   const byFips = useMemo(() => new Map(rows.map((r) => [r.fips5, r])), [rows]);
-  const bins = useMemo(() => makeBins(metricMax(index, metric), metric === "dollars"), [index, metric]);
+  const bins = useMemo(() => binsFor(index, metric), [index, metric]);
+  const share = isShare(metric);
   const meta = METRICS.find((m) => m.key === metric)!;
 
   const fill = useCallback((f: string): FillToken => {
@@ -270,10 +321,15 @@ function MapView({
         </p>
       )}
 
+      {year === years.max && <OpenYearNote year={year} rows={rows} />}
       <MapLegend
-        title={`${meta.label}, ${year} (${meta.unit}; same scale for all years)`}
+        title={
+          share
+            ? `${meta.label}, ${year} (% of the county's claims that year; fixed 0–100% scale)`
+            : `${meta.label}, ${year} (${meta.unit}; same scale for all years)`
+        }
         bins={bins.labels}
-        few={`Fewer than ${MIN_MAP_CLAIMS} claims`}
+        few={`Fewer than ${MIN_MAP_CLAIMS} claims${share ? " (no share shown)" : ""}`}
         gap
       />
       <figure className="map-figure">
@@ -355,8 +411,14 @@ function MapView({
       <h2 id={ids.top}>
         Top 20 counties, {year}: {meta.label.toLowerCase()}
       </h2>
+      {share && (
+        <p className="note">
+          Only counties with at least {MIN_SHARE_TOP_CLAIMS} claims in {year}: a share of a handful
+          of claims says little. Equal shares are ordered by the number of claims outside.
+        </p>
+      )}
       {top.length === 0 ? (
-        <p>No county has {meta.label.toLowerCase()} in {year}.</p>
+        <p>No county has {meta.label.toLowerCase()} above zero in {year}.</p>
       ) : (
         <div className="table-scroll" role="region" aria-labelledby={ids.top} tabIndex={0}>
           <table className="ranges">
@@ -366,7 +428,7 @@ function MapView({
                 <th scope="col">County</th>
                 <th scope="col" className="num">{meta.short}</th>
                 <th scope="col" className="num">Claims</th>
-                <th scope="col" className="num">Outside (lower–upper)</th>
+                <th scope="col" className="num">{share ? "Claims outside (lower–upper)" : "Outside (lower–upper)"}</th>
               </tr>
             </thead>
             <tbody>
@@ -390,7 +452,11 @@ function MapView({
                     </th>
                     <td className="num">{formatMetric(metricValue(r, metric), metric)}</td>
                     <td className="num">{formatCount(r.claims)}</td>
-                    <td className="num">{formatPctRange(s.lower, s.upper)}</td>
+                    <td className="num">
+                      {share
+                        ? formatCountRange(r.outside_undeclared, r.outside_undeclared + r.outside_state_declared)
+                        : formatPctRange(s.lower, s.upper)}
+                    </td>
                   </tr>
                 );
               })}

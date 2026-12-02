@@ -53,12 +53,17 @@ npm run dev
   and dark mode match the legend). One-hue sequential blue (the site's series-1 ramp, light →
   dark; the anchor flips in dark mode), neutral greys for "fewer than 10 claims" and "no
   claims", two-tone 45° hatching for designation gaps (visible on every fill).
-- **Scale:** log-decade bins fixed per metric from `county_year/index.json` (max over all
-  years), so every year uses the same colors.
+- **Scale:** fixed for every year: 0–100% for shares; log-decade bins from
+  `county_year/index.json` (max over all years) for counts and dollars.
 - **Keyboard:** the canvas is focusable; arrow keys move to the nearest county in that direction,
   Enter selects (outline + details panel + `?county=`), Escape closes the tooltip. A polite live
   region reads the focused county. Every map has a table with the same data.
-- **Deep links:** `/map?year=2017&metric=lower|upper|dollars|claims&county=48201`; the disasters
+- **Metrics:** `lower` / `upper` = share of the county-year's claims outside (lower / upper bound),
+  fixed 0–100% bins (0, <10, 10–25, 25–50, 50–75, 75–100%); county-years with < 10 claims are
+  grey and get no share; the Top-20 table for a share only ranks county-years with ≥ 25 claims.
+  `claims` (total) and `dollars` (outside, lower bound) keep log-decade bins from the index.
+  The latest year carries a note on why it reads high (partial year, declaration lag).
+- **Deep links:** `/map?year=2017&metric=lower|upper|claims|dollars&county=48201`; the disasters
   and events filters and sorts are in the query string too.
 
 ## Rules

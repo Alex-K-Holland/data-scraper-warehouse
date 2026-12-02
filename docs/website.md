@@ -183,13 +183,15 @@ Built on the **existing export contract** (schema_version 1, no exporter change,
 needed): `county_year/index.json` + `<year>.json`, `counties.json`, `disasters/index.json` +
 `<number>.json`, `events.json`. Details and the map internals: [`web/README.md`](../web/README.md) → Maps.
 - **`/map`:** county choropleth (canvas, d3-geo `geoAlbersUsa`, us-atlas 2017 counties bundled
-  as a hashed asset). Metrics: claims outside, lower bound (default) / upper bound / dollars
-  outside (lower bound) / total claims, as counts; shares are in the tooltip and tables. Year
-  slider 1978 → latest with play/pause, default the latest complete year; years before 1986
-  dashed on the scale and badged "less reliable" with a note; county-years with < 10 claims
-  grey; designation-gap county-years hatched; one log-decade color scale per metric for all
-  years (from the index). Tooltip on hover and keyboard focus; selected-county panel; "Top 20
-  counties" table for the current metric; territories (not in the projection) in a table.
+  as a hashed asset). Metrics (`metric=`): **share outside, lower bound** (`lower`, default)
+  and upper bound (`upper`) on a fixed 0–100% scale (one-hue blue, 6 bins); total claims
+  (`claims`) and dollars outside, lower bound (`dollars`), on log-decade scales fixed from the
+  index. Year slider 1978 → latest with play/pause, default the latest complete year; the
+  latest year has a note on why it reads high (see below); years before 1986 dashed on the
+  scale and badged "less reliable"; county-years with < 10 claims grey (no share); designation-
+  gap county-years hatched. Tooltip on hover and keyboard focus; selected-county panel; "Top 20
+  counties" for the active metric (shares: only county-years with ≥ 25 claims, said on the page);
+  territories (not in the projection) in a table.
   Adjacent years prefetched. Deep link `/map?year=2017&metric=lower&county=48201`.
 - **`/disasters`:** the flood-relevant declarations with matched claims (1,687 of 2,740),
   searchable (number, title, state), filterable by state, type and declaration year, sortable
@@ -206,8 +208,22 @@ needed): `county_year/index.json` + `<year>.json`, `counties.json`, `disasters/i
   5–11 KB, shared map code 10.5 KB, d3-geo 34 KB (12.5 KB gzipped, shared with Plot), Plot chunk
   243 KB (81 KB gzipped), county geometry 842 KB (260 KB gzipped, map pages only).
 - **Checks:** `npm run csp-check` clean on every route (incl. map hover): **no CSP change**.
-  `npm run a11y`: 0 axe violations on 10 routes × light/dark × 375/1280 px, no page overflow,
+  `npm run a11y`: 0 axe violations on 11 routes × light/dark × 375/1280 px, no page overflow,
   keyboard drive of map and slider OK.
+
+**The open year (2026) reads high: checked 2026-12-02, no rule or data defect.** Nationally
+2026 is 57.3–62.1% outside (11,166 claims; 4,230 matched, 533 declared elsewhere in the state,
+6,403 undeclared), not 100%; single counties show 100% where only undeclared local floods
+occurred (e.g. the New Jersey shore on 2026-09-26: Ocean 300 claims that day, nearest county
+flood declaration 2021). Causes: (1) no large declared flood so far: low-claim years always read
+high (2025 46.0–48.1% of 13,152; 2023 34.8%; 2014 69.0%; vs 2017 8.5% and 2024 8.9%);
+(2) declaration lag: flood DRs come a median 62 days (p90 115) after the incident begins, and
+half of 2026's outside claims (3,400 of 6,936) are from the last three months of data; (3) claims
+reporting lag. 52 flood-relevant declarations with 2026 incidents exist, 50 with county
+designations; the 6 without an end date don't affect matching yet (begin + 30 days is after the
+data). The 2020-26 headline includes it: lower/upper 20.71 / 22.99% of claims (2020–24 alone:
+17.89 / 20.08%; 2020–25: 19.23 / 21.41%), dollars 7.52 / 8.25% — the "(to date)" label covers it,
+and later declarations would lower it within the ±2.0 pt open-period tolerance.
 
 ## Milestones
 | | Scope |

@@ -5,9 +5,13 @@ import {
   cleanCountyName,
   countyYearRecords,
   fillOf,
+  formatMetric,
+  isMetric,
   formatCountRange,
   formatUSDRange,
   formatUSDShort,
+  SHARE_BINS,
+  binsFor,
   makeBins,
   mapYears,
   metricMax,
@@ -15,6 +19,7 @@ import {
   parseYear,
   shares,
   topCounties,
+  yearTotals,
 } from "./countyYear";
 import { disasterRecords, filterDisasters, incidentPeriod, relevanceLabel, sortDisasters } from "./disasters";
 import { eventRecords, filterEvents, formatGap, gapSide, sortEvents } from "./events";
@@ -51,38 +56,56 @@ IDX.metrics.paid_outside_undeclared.max = 140634236;
 describe("county-year metrics", () => {
   const recs = countyYearRecords(CY);
 
-  it("metric values and shares", () => {
+  it("metric values: shares in percent for lower/upper, counts and dollars otherwise", () => {
     const h = recs[0]!;
     expect([metricValue(h, "lower"), metricValue(h, "upper"), metricValue(h, "dollars"), metricValue(h, "claims")])
-      .toEqual([40, 100, 4e6, 1000]);
+      .toEqual([4, 10, 4e6, 1000]);
     expect(shares(h)).toEqual({ lower: 4, upper: 10 });
     expect(shares(recs[3]!)).toEqual({ lower: null, upper: null });
+    expect(metricValue(recs[3]!, "lower")).toBe(0);
+    expect(metricValue(recs[1]!, "upper")).toBe(100);
   });
 
-  it("fixed bins from the index (log decades), same for every year", () => {
-    expect(metricMax(IDX, "upper")).toBe(8129 + 13675);
-    const b = makeBins(metricMax(IDX, "lower"), false);
+  it("share metrics: fixed 0–100% bins, the same for every year", () => {
+    expect(binsFor(IDX, "lower")).toBe(SHARE_BINS);
+    expect(binsFor(IDX, "upper")).toBe(SHARE_BINS);
+    expect(SHARE_BINS.labels).toEqual(["0%", "under 10%", "10–25%", "25–50%", "50–75%", "75–100%"]);
+    expect([0, 0.1, 9.99, 10, 24.9, 25, 50, 74.9, 75, 100].map((v) => binOf(v, SHARE_BINS)))
+      .toEqual([0, 1, 1, 2, 2, 3, 4, 4, 5, 5]);
+  });
+
+  it("count metrics keep log-decade bins from the index", () => {
+    expect(metricMax(IDX, "claims")).toBe(71538);
+    expect(binsFor(IDX, "claims").labels).toEqual(["0", "1–9", "10–99", "100–999", "1,000–9,999", "10,000+"]);
+    const b = makeBins(8129, false);
     expect(b.thresholds).toEqual([1, 10, 100, 1000]);
     expect(b.labels).toEqual(["0", "1–9", "10–99", "100–999", "1,000+"]);
-    expect(makeBins(71538, false).labels.at(-1)).toBe("10,000+");
-    const d = makeBins(metricMax(IDX, "dollars"), true);
+    const d = binsFor(IDX, "dollars");
     expect(d.thresholds).toEqual([1, 1e5, 1e6, 1e7, 1e8]);
     expect(d.labels).toEqual(["0", "under $100k", "$100k–$1M", "$1M–$10M", "$10M–$100M", "$100M+"]);
     expect([0, 1, 9, 10, 999, 1000, 5e4].map((v) => binOf(v, b))).toEqual([0, 1, 1, 2, 3, 4, 4]);
   });
 
-  it("fill: none, few (< 10 claims) greyed, else a bin", () => {
-    const b = makeBins(8129, false);
-    expect(fillOf(undefined, "lower", b)).toEqual({ kind: "none" });
-    expect(fillOf(recs[3], "lower", b)).toEqual({ kind: "none" });
-    expect(fillOf(recs[2], "lower", b)).toEqual({ kind: "few" });
-    expect(fillOf(recs[0], "lower", b)).toEqual({ kind: "bin", bin: 2 });
-    expect(fillOf(recs[0], "claims", b)).toEqual({ kind: "bin", bin: 4 });
+  it("fill: none, few (< 10 claims) greyed and not colored, else a bin", () => {
+    expect(fillOf(undefined, "lower", SHARE_BINS)).toEqual({ kind: "none" });
+    expect(fillOf(recs[3], "lower", SHARE_BINS)).toEqual({ kind: "none" });
+    expect(fillOf(recs[2], "lower", SHARE_BINS)).toEqual({ kind: "few" }); // 6 claims, 100% outside
+    expect(fillOf(recs[0], "lower", SHARE_BINS)).toEqual({ kind: "bin", bin: 1 }); // 4%
+    expect(fillOf(recs[1], "upper", SHARE_BINS)).toEqual({ kind: "bin", bin: 5 }); // 100%
+    expect(fillOf(recs[0], "claims", binsFor(IDX, "claims"))).toEqual({ kind: "bin", bin: 4 });
   });
 
-  it("top counties by metric, zeros dropped", () => {
-    expect(topCounties(countyYearRecords(CY), "lower").map((r) => r.fips5)).toEqual(["48201", "22071", "01001"]);
-    expect(topCounties(countyYearRecords(CY), "upper", 1).map((r) => r.fips5)).toEqual(["48201"]);
+  it("top counties: shares only from >= 25 claims; counts from any", () => {
+    // 01001 (6 claims, 100%) is excluded for shares; 22071 (50 claims, 40%) leads the lower share.
+    expect(topCounties(recs, "lower").map((r) => r.fips5)).toEqual(["22071", "48201"]);
+    expect(topCounties(recs, "upper", 1).map((r) => r.fips5)).toEqual(["22071"]);
+    expect(topCounties(recs, "claims").map((r) => r.fips5)).toEqual(["48201", "22071", "01001"]);
+    expect(topCounties(recs, "dollars").map((r) => r.fips5)).toEqual(["48201", "22071", "01001"]);
+  });
+
+  it("year totals for the open-year note", () => {
+    expect(yearTotals(recs)).toEqual({ claims: 1056, lower: (100 * 66) / 1056, upper: (100 * 156) / 1056 });
+    expect(yearTotals([])).toEqual({ claims: 0, lower: null, upper: null });
   });
 
   it("years: slider from 1978, default the latest complete year, ?year= parsing", () => {
@@ -92,6 +115,14 @@ describe("county-year metrics", () => {
     expect(parseYear("1950", 1978, 2026, 2025)).toBe(2025);
     expect(parseYear("x", 1978, 2026, 2025)).toBe(2025);
     expect(parseYear(null, 1978, 2026, 2025)).toBe(2025);
+  });
+
+  it("deep-link metric values", () => {
+    expect(["lower", "upper", "claims", "dollars"].map(isMetric)).toEqual([true, true, true, true]);
+    expect(isMetric("share")).toBe(false);
+    expect(isMetric(null)).toBe(false);
+    expect(formatMetric(37.25, "lower")).toBe("37.3%");
+    expect(formatMetric(1234, "claims")).toBe("1,234");
   });
 
   it("formatting", () => {

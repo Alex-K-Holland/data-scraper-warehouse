@@ -3,15 +3,28 @@ import { records } from "../data/table";
 import type { Counties, CountyYear, CountyYearIndex } from "../data/types";
 import { formatCount, formatUSDCompact } from "./format";
 
-export type MetricKey = "lower" | "upper" | "dollars" | "claims";
-export const METRICS: { key: MetricKey; label: string; unit: string; short: string }[] = [
-  { key: "lower", label: "Claims outside, lower bound", unit: "claims", short: "Claims outside (lower)" },
-  { key: "upper", label: "Claims outside, upper bound", unit: "claims", short: "Claims outside (upper)" },
-  { key: "dollars", label: "Dollars outside, lower bound", unit: "US dollars (nominal)", short: "$ outside (lower)" },
-  { key: "claims", label: "Total claims", unit: "claims", short: "Claims" },
+export type MetricKey = "lower" | "upper" | "claims" | "dollars";
+export interface MetricDef {
+  key: MetricKey;
+  label: string;
+  unit: string;
+  short: string;
+  /** Share metrics: percent of the county-year's placed claims, fixed 0–100% scale. */
+  share: boolean;
+}
+export const METRICS: MetricDef[] = [
+  { key: "lower", label: "Share outside, lower bound", unit: "% of claims", short: "Outside (lower)", share: true },
+  { key: "upper", label: "Share outside, upper bound", unit: "% of claims", short: "Outside (upper)", share: true },
+  { key: "claims", label: "Total claims", unit: "claims", short: "Claims", share: false },
+  { key: "dollars", label: "Dollars outside, lower bound", unit: "US dollars (nominal)", short: "$ outside (lower)", share: false },
 ];
 export const DEFAULT_METRIC: MetricKey = "lower";
 export const isMetric = (v: string | null): v is MetricKey => METRICS.some((m) => m.key === v);
+export const metricDef = (m: MetricKey): MetricDef => METRICS.find((x) => x.key === m)!;
+export const isShare = (m: MetricKey) => metricDef(m).share;
+
+/** Top-20 table for a share metric: only county-years with at least this many claims. */
+export const MIN_SHARE_TOP_CLAIMS = 25;
 
 /** County-years with fewer claims than this are greyed on the map. */
 export const MIN_MAP_CLAIMS = 10;
@@ -38,12 +51,13 @@ export function countyYearRecords(cy: CountyYear): CountyYearRec[] {
   return records(cy) as CountyYearRec[];
 }
 
+/** The metric's value: a percent (0–100) for shares, else a count or dollars. */
 export function metricValue(r: CountyYearRec, m: MetricKey): number {
   switch (m) {
     case "lower":
-      return r.outside_undeclared;
+      return shares(r).lower ?? 0;
     case "upper":
-      return r.outside_state_declared + r.outside_undeclared;
+      return shares(r).upper ?? 0;
     case "dollars":
       return r.paid_outside_undeclared;
     case "claims":
@@ -66,22 +80,11 @@ export function shares(r: CountyYearRec): { lower: number | null; upper: number 
 }
 
 /**
- * The upper end of a metric over ALL county-years (from county_year/index.json), so one color
- * scale serves every year. The upper bound's index has no max of the sum; the sum of the two
- * maxima bounds it from above, which only matters for the top bin's label.
+ * The upper end of a count metric over ALL county-years (from county_year/index.json), so one
+ * color scale serves every year. Share metrics use the fixed SHARE_BINS instead.
  */
-export function metricMax(idx: CountyYearIndex, m: MetricKey): number {
-  const x = idx.metrics;
-  switch (m) {
-    case "lower":
-      return x.outside_undeclared.max;
-    case "upper":
-      return x.outside_state_declared.max + x.outside_undeclared.max;
-    case "dollars":
-      return x.paid_outside_undeclared.max;
-    case "claims":
-      return x.claims.max;
-  }
+export function metricMax(idx: CountyYearIndex, m: "claims" | "dollars"): number {
+  return m === "claims" ? idx.metrics.claims.max : idx.metrics.paid_outside_undeclared.max;
 }
 
 export interface Bins {
@@ -113,6 +116,17 @@ export function makeBins(max: number, dollars: boolean): Bins {
   return { thresholds: t, labels };
 }
 
+/** Fixed 0–100% bins for the share metrics: 0 | under 10 | 10–25 | 25–50 | 50–75 | 75–100. */
+export const SHARE_BINS: Bins = {
+  thresholds: [Number.MIN_VALUE, 10, 25, 50, 75],
+  labels: ["0%", "under 10%", "10–25%", "25–50%", "50–75%", "75–100%"],
+};
+
+/** The color bins of a metric: fixed for shares, from the index for counts and dollars. */
+export function binsFor(idx: CountyYearIndex, m: MetricKey): Bins {
+  return m === "lower" || m === "upper" ? SHARE_BINS : makeBins(metricMax(idx, m), m === "dollars");
+}
+
 /** Bin index: 0 for 0, 1.. for the thresholds. */
 export function binOf(v: number, b: Bins): number {
   if (!(v > 0)) return 0;
@@ -130,7 +144,9 @@ export function formatUSDShort(v: number): string {
 const trim = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1).replace(/\.0$/, ""));
 
 export function formatMetric(v: number, m: MetricKey): string {
-  return m === "dollars" ? formatUSDCompact(v) : formatCount(v);
+  if (m === "dollars") return formatUSDCompact(v);
+  if (m === "claims") return formatCount(v);
+  return `${v.toFixed(1)}%`;
 }
 
 /** Map fill class of one county-year. */
@@ -141,12 +157,36 @@ export function fillOf(r: CountyYearRec | undefined, m: MetricKey, b: Bins): Fil
   return { kind: "bin", bin: binOf(metricValue(r, m), b) };
 }
 
-/** Top n county-years by the metric (ties: more claims, then fips). */
+/**
+ * Top n county-years by the metric, zeros dropped. For share metrics only county-years with at
+ * least MIN_SHARE_TOP_CLAIMS claims (a share of 3 claims says little). Ties: more outside
+ * claims (upper), then more claims, then fips.
+ */
 export function topCounties(rows: CountyYearRec[], m: MetricKey, n = 20): CountyYearRec[] {
+  const min = isShare(m) ? MIN_SHARE_TOP_CLAIMS : 0;
+  const out = (r: CountyYearRec) => r.outside_state_declared + r.outside_undeclared;
   return rows
-    .filter((r) => metricValue(r, m) > 0)
-    .sort((a, b) => metricValue(b, m) - metricValue(a, m) || b.claims - a.claims || a.fips5.localeCompare(b.fips5))
+    .filter((r) => r.claims >= min && metricValue(r, m) > 0)
+    .sort(
+      (a, b) =>
+        metricValue(b, m) - metricValue(a, m) || out(b) - out(a) || b.claims - a.claims || a.fips5.localeCompare(b.fips5),
+    )
     .slice(0, n);
+}
+
+/** National totals of one year's county rows (for the open-year note). */
+export function yearTotals(rows: CountyYearRec[]): { claims: number; lower: number | null; upper: number | null } {
+  const t = rows.reduce(
+    (a, r) => ({
+      claims: a.claims + r.claims,
+      matched: a.matched + r.matched,
+      osd: a.osd + r.outside_state_declared,
+      ou: a.ou + r.outside_undeclared,
+    }),
+    { claims: 0, matched: 0, osd: 0, ou: 0 },
+  );
+  const d = t.matched + t.osd + t.ou;
+  return { claims: t.claims, lower: d ? (100 * t.ou) / d : null, upper: d ? (100 * (t.ou + t.osd)) / d : null };
 }
 
 /**
