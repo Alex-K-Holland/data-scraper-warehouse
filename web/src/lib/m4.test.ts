@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { lagMonths } from "./lag";
 import type { CountyYear, CountyYearIndex, DisastersIndex, Events } from "../data/types";
 import {
   binOf,
@@ -20,6 +21,11 @@ import {
   shares,
   topCounties,
   yearTotals,
+  parsePeriod,
+  parseView,
+  periodLabel,
+  totalsWithout,
+  type PeriodInfo,
 } from "./countyYear";
 import { disasterRecords, filterDisasters, incidentPeriod, relevanceLabel, sortDisasters } from "./disasters";
 import { eventRecords, filterEvents, formatGap, gapSide, sortEvents } from "./events";
@@ -242,3 +248,58 @@ describe("geo", () => {
     expect(nextSort({ key: "claims", dir: "desc" }, "name", ["name"])).toEqual({ key: "name", dir: "asc" });
   });
 });
+
+describe("multi-year map view", () => {
+  const P: PeriodInfo[] = [
+    { period: "all_1986_plus", first_year: 1986, last_year: 2026, is_open: true, rows: 3 },
+    { period: "1990s", first_year: 1990, last_year: 1999, is_open: false, rows: 2 },
+    { period: "2020-26", first_year: 2020, last_year: 2026, is_open: true, rows: 2 },
+  ];
+  const q = (s: string) => new URLSearchParams(s);
+
+  it("view: period by default, year for old ?year= links, explicit view wins", () => {
+    expect(parseView(q(""), true)).toBe("period");
+    expect(parseView(q("year=2017"), true)).toBe("year");
+    expect(parseView(q("view=year"), true)).toBe("year");
+    expect(parseView(q("view=period&year=2017"), true)).toBe("period");
+    expect(parseView(q("view=nonsense"), true)).toBe("period");
+    expect(parseView(q("view=period"), false)).toBe("year"); // older export without period files
+  });
+
+  it("period: ?period= among the exported ones, else all years", () => {
+    expect(parsePeriod("1990s", P)?.period).toBe("1990s");
+    expect(parsePeriod("1980s", P)?.period).toBe("all_1986_plus");
+    expect(parsePeriod(null, P)?.period).toBe("all_1986_plus");
+    expect(parsePeriod(null, [])).toBeUndefined();
+  });
+
+  it("period labels carry the actual year range", () => {
+    expect(P.map(periodLabel)).toEqual([
+      "1986–2026, all years (2026 to date)",
+      "1990–1999",
+      "2020–2026 (2026 to date)",
+    ]);
+  });
+
+  it("totals without the open year", () => {
+    const rows = [rec("1", 100, 80, 10, 10), rec("2", 50, 40, 0, 10)];
+    const latest = [rec("1", 20, 0, 0, 20)];
+    // 130 claims left: matched 120, osd 10, ou 0 -> 0% / 7.69%
+    const w = totalsWithout(rows, latest);
+    expect(w.claims).toBe(130);
+    expect(w.lower).toBeCloseTo(0);
+    expect(w.upper).toBeCloseTo((100 * 10) / 130);
+    expect(totalsWithout([], [])).toEqual({ claims: 0, lower: null, upper: null });
+  });
+
+  it("lag in months for 'roughly the last N months'", () => {
+    expect([115, 62, 10, 200].map(lagMonths)).toEqual([4, 2, 1, 7]);
+  });
+});
+
+function rec(fips5: string, claims: number, matched: number, osd: number, ou: number) {
+  return {
+    fips5, in_designation_gap: false, claims, matched, outside_state_declared: osd, outside_undeclared: ou,
+    paid_total: 0, paid_matched: 0, paid_outside_state_declared: 0, paid_outside_undeclared: 0, flood_declarations: 0,
+  };
+}

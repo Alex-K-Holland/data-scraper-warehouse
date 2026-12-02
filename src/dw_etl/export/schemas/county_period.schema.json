@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "county_period.schema.json",
+  "title": "CountyPeriod",
+  "description": "mart.mv_county_year_flood aggregated over the loss years of one period (county_period/<period>.json): same columns as county_year, counts and dollars summed; in_designation_gap = any year of the period in a gap; flood_declarations = sum of the yearly counts (each declaration area counts in its declaration year).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "period",
+    "first_year",
+    "last_year",
+    "is_open",
+    "columns",
+    "rows"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "period": {
+      "enum": [
+        "all_1986_plus",
+        "1986-89",
+        "1990s",
+        "2000s",
+        "2010s",
+        "2020-26"
+      ]
+    },
+    "first_year": {
+      "type": "integer",
+      "description": "first loss year of the period"
+    },
+    "last_year": {
+      "type": "integer",
+      "description": "last loss year with data in the period"
+    },
+    "is_open": {
+      "type": "boolean",
+      "description": "the period includes the latest loss year in the data (still receiving claims)"
+    },
+    "columns": {
+      "const": [
+        "fips5",
+        "in_designation_gap",
+        "claims",
+        "matched",
+        "outside_state_declared",
+        "outside_undeclared",
+        "paid_total",
+        "paid_matched",
+        "paid_outside_state_declared",
+        "paid_outside_undeclared",
+        "flood_declarations"
+      ]
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string",
+            "pattern": "^[0-9]{5}$"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "description": "US dollars, nominal, rounded to whole dollars"
+          },
+          {
+            "type": "integer",
+            "minimum": 0
+          }
+        ],
+        "minItems": 11,
+        "items": false
+      }
+    }
+  }
+}

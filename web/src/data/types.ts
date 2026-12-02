@@ -146,6 +146,81 @@ export interface CountyYear {
 export type CountyYearRow = CountyYear["rows"][number];
 export type CountyYearColumn = "fips5" | "in_designation_gap" | "claims" | "matched" | "outside_state_declared" | "outside_undeclared" | "paid_total" | "paid_matched" | "paid_outside_state_declared" | "paid_outside_undeclared" | "flood_declarations";
 
+/** Periods available in county_period/<period>.json (multi-year map) and per-metric ranges over all county-periods for color scales. */
+export interface CountyPeriodIndex {
+  schema_version: 1;
+  periods: Array<{
+    period: "all_1986_plus" | "1986-89" | "1990s" | "2000s" | "2010s" | "2020-26";
+    first_year: number;
+    last_year: number;
+    is_open: boolean;
+    rows: number;
+  }>;
+  metrics: {
+    /** min/max over all county-periods */
+    claims: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    matched: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    outside_state_declared: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    outside_undeclared: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    paid_total: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    paid_matched: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    paid_outside_state_declared: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    paid_outside_undeclared: {
+      min: number;
+      max: number;
+    };
+    /** min/max over all county-periods */
+    flood_declarations: {
+      min: number;
+      max: number;
+    };
+  };
+}
+
+/** mart.mv_county_year_flood aggregated over the loss years of one period (county_period/<period>.json): same columns as county_year, counts and dollars summed; in_designation_gap = any year of the period in a gap; flood_declarations = sum of the yearly counts (each declaration area counts in its declaration year). */
+export interface CountyPeriod {
+  schema_version: 1;
+  period: "all_1986_plus" | "1986-89" | "1990s" | "2000s" | "2010s" | "2020-26";
+  /** first loss year of the period */
+  first_year: number;
+  /** last loss year with data in the period */
+  last_year: number;
+  /** the period includes the latest loss year in the data (still receiving claims) */
+  is_open: boolean;
+  columns: readonly ["fips5", "in_designation_gap", "claims", "matched", "outside_state_declared", "outside_undeclared", "paid_total", "paid_matched", "paid_outside_state_declared", "paid_outside_undeclared", "flood_declarations"];
+  rows: Array<[string, boolean, number, number, number, number, number, number, number, number, number]>;
+}
+export type CountyPeriodRow = CountyPeriod["rows"][number];
+export type CountyPeriodColumn = "fips5" | "in_designation_gap" | "claims" | "matched" | "outside_state_declared" | "outside_undeclared" | "paid_total" | "paid_matched" | "paid_outside_state_declared" | "paid_outside_undeclared" | "flood_declarations";
+
 /** mart.v_disaster_claims, flood-relevant declarations only. disasters/<disaster_number>.json exists exactly when claims > 0. */
 export interface DisastersIndex {
   schema_version: 1;
@@ -177,3 +252,17 @@ export interface Events {
 }
 export type EventsRow = Events["rows"][number];
 export type EventsColumn = "fips5" | "loss_date" | "match_status" | "is_reliable_period" | "in_designation_gap" | "claims" | "paid" | "avg_paid" | "state_disaster_number" | "state_disaster_title" | "nearest_disaster_number" | "nearest_title" | "gap_days";
+
+/** Days from a flood's incident begin date to FEMA's major-disaster (DR) declaration, for flood-relevant DRs with incidents in the last five complete loss years: why the open period is provisional. */
+export interface DeclarationLag {
+  schema_version: 1;
+  declaration_type: "DR";
+  first_incident_year: number;
+  last_incident_year: number;
+  /** flood-relevant DRs in the basis */
+  declarations: number;
+  /** median days, incident begin to declaration (whole days, half up) */
+  median_days: number | null;
+  /** 90th percentile (continuous), whole days, half up */
+  p90_days: number | null;
+}

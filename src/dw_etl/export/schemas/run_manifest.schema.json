@@ -98,7 +98,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "pattern": "^[a-z_]+(/[a-z0-9_]+)?\\.json$"
+            "pattern": "^[a-z_]+(/[a-z0-9_]+(-[0-9]+)?)?\\.json$"
           },
           "bytes": {
             "type": "integer",

@@ -25,6 +25,8 @@ const ROUTES = [
   "/map",
   "/map?year=1985&metric=upper&county=22071",
   "/map?year=2026&metric=dollars",
+  "/map?view=period&period=2020-26&metric=upper",
+  "/map?view=year&year=2026",
   "/disasters",
   "/disasters?state=TX&sort=total_paid",
   "/disasters/4332",

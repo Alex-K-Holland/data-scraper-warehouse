@@ -53,8 +53,13 @@ npm run dev
   and dark mode match the legend). One-hue sequential blue (the site's series-1 ramp, light →
   dark; the anchor flips in dark mode), neutral greys for "fewer than 10 claims" and "no
   claims", two-tone 45° hatching for designation gaps (visible on every fill).
-- **Scale:** fixed for every year: 0–100% for shares; log-decade bins from
-  `county_year/index.json` (max over all years) for counts and dollars.
+- **Views:** `view=period` (default) reads `county_period/<period>.json` (default
+  `all_1986_plus`), `view=year` reads `county_year/<year>.json`. `?year=` without `view=` opens
+  the year view; if `county_period/index.json` is missing (older export) only the year view is
+  offered.
+- **Scale:** fixed: 0–100% for shares; log-decade bins for counts and dollars from
+  `county_year/index.json` (year view, max over all years) or `county_period/index.json`
+  (period view, max over all periods).
 - **Keyboard:** the canvas is focusable; arrow keys move to the nearest county in that direction,
   Enter selects (outline + details panel + `?county=`), Escape closes the tooltip. A polite live
   region reads the focused county. Every map has a table with the same data.
@@ -62,8 +67,11 @@ npm run dev
   fixed 0–100% bins (0, <10, 10–25, 25–50, 50–75, 75–100%); county-years with < 10 claims are
   grey and get no share; the Top-20 table for a share only ranks county-years with ≥ 25 claims.
   `claims` (total) and `dollars` (outside, lower bound) keep log-decade bins from the index.
-  The latest year carries a note on why it reads high (partial year, declaration lag).
-- **Deep links:** `/map?year=2017&metric=lower|upper|claims|dollars&county=48201`; the disasters
+  The latest year and the open period (2020-26; all years in one line) carry notes on why they
+  read high; the lag figures come from `declaration_lag.json` (`components/DeclarationLag.tsx`,
+  also used on the home page and in Methodology §10).
+- **Deep links:** `/map?view=period&period=all_1986_plus|1986-89|1990s|2000s|2010s|2020-26`,
+  `/map?view=year&year=2017`, plus `&metric=lower|upper|claims|dollars&county=48201`; the disasters
   and events filters and sorts are in the query string too.
 
 ## Rules

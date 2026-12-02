@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { CountyMap, type FillToken } from "../components/CountyMap";
+import { LagSentence } from "../components/DeclarationLag";
 import { MapLegend } from "../components/MapLegend";
 import { data } from "../data/client";
-import type { Counties } from "../data/types";
+import type { Counties, CountyPeriod, CountyPeriodIndex, CountyYear, CountyYearIndex } from "../data/types";
 import { useData } from "../data/useData";
 import {
   DEFAULT_METRIC,
@@ -29,6 +30,12 @@ import {
   topCounties,
   type CountyYearRec,
   type MetricKey,
+  DEFAULT_PERIOD,
+  parsePeriod,
+  parseView,
+  periodLabel,
+  totalsWithout,
+  type PeriodInfo,
 } from "../lib/countyYear";
 import { formatCount, formatDate, formatPctRange, formatUSDCompact } from "../lib/format";
 import { STATE_FIPS, loadGeo } from "../lib/geo";
@@ -42,21 +49,26 @@ export function CountyDetails({
   r,
   fips,
   counties,
-  year,
+  when,
+  noun,
+  early,
 }: {
   r: CountyYearRec | undefined;
   fips: string;
   counties: Counties;
-  year: number;
+  /** "2017" or "1986–2026" */
+  when: string;
+  noun: "year" | "period";
+  early: boolean;
 }) {
   const c = countyLabel(counties, fips);
   const head = (
     <p className="tip-title">
       {c.name}
-      {c.state && `, ${stateName(c.state)}`} · {year}
+      {c.state && `, ${stateName(c.state)}`} · {when}
     </p>
   );
-  if (!r || r.claims === 0) return <>{head}<p>No claims this year.</p></>;
+  if (!r || r.claims === 0) return <>{head}<p>No claims {noun === "year" ? "this year" : "in this period"}.</p></>;
   const s = shares(r);
   return (
     <>
@@ -80,16 +92,11 @@ export function CountyDetails({
       </dl>
       {r.claims < MIN_MAP_CLAIMS && <p className="tip-flag">Fewer than {MIN_MAP_CLAIMS} claims (greyed).</p>}
       {r.in_designation_gap && <p className="tip-flag">In a designation gap: FEMA has no designation record for this county for 10+ years around this date.</p>}
-      {year < RELIABLE_FROM && <p className="tip-flag">Before 1986: less reliable.</p>}
+      {r.in_designation_gap && noun === "period" && <p className="tip-flag">(At least one year of the period.)</p>}
+      {early && <p className="tip-flag">Before 1986: less reliable.</p>}
     </>
   );
 }
-
-/**
- * Median days from a flood's start to FEMA's major-disaster declaration, flood-relevant DRs with
- * incidents in 2021–25 (core.dim_disaster, checked 2026-12-02; p90 115 days).
- */
-const DR_LAG_MEDIAN_DAYS = 62;
 
 /** Why the latest (open) year looks the way it does; figures from the data, not hard-coded. */
 function OpenYearNote({ year, rows }: { year: number; rows: CountyYearRec[] }) {
@@ -123,11 +130,52 @@ function OpenYearNote({ year, rows }: { year: number; rows: CountyYearRec[] }) {
           .
         </li>
         <li>
-          Declarations come later: FEMA declares a major disaster a median of{" "}
-          {DR_LAG_MEDIAN_DAYS} days after a flood begins. Claims from recent floods may still be
-          matched when a declaration follows; the shares then fall.
+          Declarations come later: <LagSentence subject="claims" /> When a declaration follows,
+          the shares fall.
         </li>
         <li>Claims keep arriving for months after a flood, so the counts will grow.</li>
+      </ul>
+    </div>
+  );
+}
+
+/** The open period (it includes the latest, incomplete year): its shares with and without it. */
+function OpenPeriodNote({ period, rows, latest }: { period: PeriodInfo; rows: CountyYearRec[]; latest: number }) {
+  const ly = useData(`cy-${latest}`, () => data.countyYear(latest));
+  if (ly.state !== "ready") return null;
+  const lrows = countyYearRecords(ly.value);
+  const t = yearTotals(rows);
+  const w = totalsWithout(rows, lrows);
+  const l = yearTotals(lrows);
+  const range = `${period.first_year}–${period.last_year}`;
+  const without = `${period.first_year}–${latest - 1}`;
+  if (period.period === DEFAULT_PERIOD) {
+    return (
+      <p className="note">
+        Includes {latest} to date ({formatCount(l.claims)} of {formatCount(t.claims)} claims):{" "}
+        {formatPctRange(t.lower, t.upper)} outside, {formatPctRange(w.lower, w.upper)} without{" "}
+        {latest}. <Link to={`/map?view=year&year=${latest}`}>Why {latest} reads high</Link>.
+      </p>
+    );
+  }
+  return (
+    <div className="note warn open-year">
+      <p>
+        <strong>{range} is provisional (to date).</strong> It includes {latest}, which is not
+        complete. So far {formatCount(t.claims)} claims in the period, of which{" "}
+        {formatPctRange(t.lower, t.upper)} fell outside a declared flood disaster; for {without}{" "}
+        alone it is {formatPctRange(w.lower, w.upper)} of {formatCount(w.claims)} claims.
+      </p>
+      <ul>
+        <li>
+          {latest} so far: {formatCount(l.claims)} claims, {formatPctRange(l.lower, l.upper)} outside.
+          No large declared flood yet, so most of its claims come from local floods FEMA has not
+          declared (<Link to={`/map?view=year&year=${latest}`}>{latest} on the map</Link>).
+        </li>
+        <li>
+          <LagSentence subject="claims" /> The period's shares may then fall.
+        </li>
+        <li>Claims keep arriving for months after a flood.</li>
       </ul>
     </div>
   );
@@ -138,6 +186,8 @@ export function MapPage() {
   const index = useData("cy-index", () => data.countyYearIndex());
   const counties = useData("counties", () => data.counties());
   const geo = useData("geo", () => loadGeo());
+  // Period files exist from the 2026-12-02 export on; without them the map offers years only.
+  const pindex = useData("cp-index", () => data.countyPeriodIndex());
   if (index.state === "error" || counties.state === "error" || geo.state === "error") {
     const e = [index, counties, geo].find((x) => x.state === "error");
     return (
@@ -147,7 +197,7 @@ export function MapPage() {
       </>
     );
   }
-  if (index.state !== "ready" || counties.state !== "ready" || geo.state !== "ready") {
+  if (index.state !== "ready" || counties.state !== "ready" || geo.state !== "ready" || pindex.state === "loading") {
     return (
       <>
         <h1>Map</h1>
@@ -155,25 +205,39 @@ export function MapPage() {
       </>
     );
   }
-  return <MapView index={index.value} counties={counties.value} geo={geo.value} />;
+  return (
+    <MapView
+      index={index.value}
+      pindex={pindex.state === "ready" && pindex.value.periods.length > 0 ? pindex.value : null}
+      counties={counties.value}
+      geo={geo.value}
+    />
+  );
 }
 
 function MapView({
   index,
+  pindex,
   counties,
   geo,
 }: {
-  index: Parameters<typeof mapYears>[0];
+  index: CountyYearIndex;
+  pindex: CountyPeriodIndex | null;
   counties: Counties;
   geo: Awaited<ReturnType<typeof loadGeo>>;
 }) {
   const [params, setParams] = useSearchParams();
   const years = useMemo(() => mapYears(index), [index]);
+  const view = parseView(params, !!pindex);
+  const period = pindex ? parsePeriod(params.get("period"), pindex.periods) : undefined;
+  const isYear = view === "year" || !period;
   const year = parseYear(params.get("year"), years.min, years.max, years.dflt);
+  const when = isYear ? String(year) : `${period.first_year}–${period.last_year}`;
+  const noun = isYear ? "year" : "period";
   const metric: MetricKey = isMetric(params.get("metric")) ? (params.get("metric") as MetricKey) : DEFAULT_METRIC;
   const county = isFips(params.get("county")) ? params.get("county") : null;
   const [playing, setPlaying] = useState(false);
-  const ids = { metric: useId(), year: useId(), top: useId(), terr: useId() };
+  const ids = { metric: useId(), year: useId(), top: useId(), terr: useId(), period: useId(), view: useId() };
 
   const update = useCallback(
     (patch: Record<string, string | null>) =>
@@ -191,33 +255,37 @@ function MapView({
     [setParams],
   );
 
-  const cy = useData(`cy-${year}`, () =>
-    years.available.has(year) ? data.countyYear(year) : Promise.resolve(null),
+  const cy = useData<CountyYear | CountyPeriod | null>(isYear ? `cy-${year}` : `cp-${period.period}`, () =>
+    isYear
+      ? years.available.has(year) ? data.countyYear(year) : Promise.resolve(null)
+      : data.countyPeriod(period.period),
   );
   // Prefetch the neighbouring years (cached by the client).
   useEffect(() => {
+    if (!isYear) return;
     for (const y of [year - 1, year + 1]) {
       if (years.available.has(y)) data.countyYear(y).catch(() => undefined);
     }
-  }, [year, years]);
+  }, [isYear, year, years]);
 
   // Play: advance one year per tick, stop at the last year; wait for the current year to load.
   const loaded = cy.state !== "loading";
   useEffect(() => {
-    if (!playing || !loaded || year >= years.max) return;
+    if (!playing || !isYear || !loaded || year >= years.max) return;
     const t = setTimeout(() => {
       update({ year: String(year + 1) });
       if (year + 1 >= years.max) setPlaying(false);
     }, PLAY_MS);
     return () => clearTimeout(t);
-  }, [playing, loaded, year, years.max, update]);
+  }, [playing, isYear, loaded, year, years.max, update]);
 
   const rows = useMemo(
     () => (cy.state === "ready" && cy.value ? countyYearRecords(cy.value) : []),
     [cy],
   );
+  const early = isYear && year < RELIABLE_FROM;
   const byFips = useMemo(() => new Map(rows.map((r) => [r.fips5, r])), [rows]);
-  const bins = useMemo(() => binsFor(index, metric), [index, metric]);
+  const bins = useMemo(() => binsFor(isYear || !pindex ? index : pindex, metric), [isYear, index, pindex, metric]);
   const share = isShare(metric);
   const meta = METRICS.find((m) => m.key === metric)!;
 
@@ -233,8 +301,8 @@ function MapView({
     return `${c.name}, ${stateName(c.state)}: ${v}${r?.in_designation_gap ? "; designation gap" : ""}.`;
   }, [counties, byFips, meta, metric]);
   const tooltip = useCallback(
-    (f: string) => <CountyDetails r={byFips.get(f)} fips={f} counties={counties} year={year} />,
-    [byFips, counties, year],
+    (f: string) => <CountyDetails r={byFips.get(f)} fips={f} counties={counties} when={when} noun={noun} early={early} />,
+    [byFips, counties, when, noun, early],
   );
 
   const top = useMemo(() => topCounties(rows, metric, 20), [rows, metric]);
@@ -245,19 +313,54 @@ function MapView({
         .sort((a, b) => b.claims - a.claims),
     [rows, geo],
   );
-  const early = year < RELIABLE_FROM;
   const span = years.max - years.min;
 
   return (
     <>
-      <h1>Map: flood claims by county and year</h1>
+      <h1>Map: flood claims by county</h1>
       <p className="lead">
-        Where NFIP flood claims fell outside a declared flood disaster, county by county, for each
-        year of loss. The color scale is the same for every year, so the slider compares like with
-        like.
+        Where NFIP flood claims fell outside a declared flood disaster, county by county: over a
+        period of loss years, or year by year. The color scale is fixed, so periods (and years)
+        compare like with like.
       </p>
 
       <div className="controls map-controls">
+        {pindex && period && (
+          <fieldset className="view-switch">
+            <legend>View</legend>
+            {(["period", "year"] as const).map((v) => (
+              <label key={v}>
+                <input
+                  type="radio"
+                  name={ids.view}
+                  value={v}
+                  checked={(v === "year") === isYear}
+                  onChange={() => {
+                    setPlaying(false);
+                    update(v === "year" ? { view: "year", period: null } : { view: "period", year: null });
+                  }}
+                />{" "}
+                {v === "year" ? "Single year" : "Period"}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {!isYear && pindex && (
+          <span>
+            <label htmlFor={ids.period}>Period</label>{" "}
+            <select
+              id={ids.period}
+              value={period.period}
+              onChange={(e) => update({ view: "period", period: e.target.value === DEFAULT_PERIOD ? null : e.target.value })}
+            >
+              {pindex.periods.map((p) => (
+                <option key={p.period} value={p.period}>
+                  {periodLabel(p)}
+                </option>
+              ))}
+            </select>
+          </span>
+        )}
         <span>
           <label htmlFor={ids.metric}>Show</label>{" "}
           <select id={ids.metric} value={metric} onChange={(e) => update({ metric: e.target.value === DEFAULT_METRIC ? null : e.target.value })}>
@@ -268,7 +371,7 @@ function MapView({
             ))}
           </select>
         </span>
-        <div className="year-control">
+        {isYear && <div className="year-control">
           <label htmlFor={ids.year}>
             Year of loss: <strong>{year}</strong>
             {year === years.max && " (to date)"}
@@ -311,7 +414,7 @@ function MapView({
               </p>
             </div>
           </div>
-        </div>
+        </div>}
       </div>
       {early && (
         <p className="note warn">
@@ -321,12 +424,13 @@ function MapView({
         </p>
       )}
 
-      {year === years.max && <OpenYearNote year={year} rows={rows} />}
+      {isYear && year === years.max && <OpenYearNote year={year} rows={rows} />}
+      {!isYear && period.is_open && rows.length > 0 && <OpenPeriodNote period={period} rows={rows} latest={years.max} />}
       <MapLegend
         title={
           share
-            ? `${meta.label}, ${year} (% of the county's claims that year; fixed 0–100% scale)`
-            : `${meta.label}, ${year} (${meta.unit}; same scale for all years)`
+            ? `${meta.label}, ${when} (% of the county's claims ${isYear ? "that year" : "in the period"}; fixed 0–100% scale)`
+            : `${meta.label}, ${when} (${meta.unit}; same scale for all ${isYear ? "years" : "periods"})`
         }
         bins={bins.labels}
         few={`Fewer than ${MIN_MAP_CLAIMS} claims${share ? " (no share shown)" : ""}`}
@@ -334,23 +438,24 @@ function MapView({
       />
       <figure className="map-figure">
         {cy.state === "error" ? (
-          <p role="alert">The data for {year} could not be loaded: {cy.error.message}</p>
+          <p role="alert">The data for {when} could not be loaded: {cy.error.message}</p>
         ) : (
           <CountyMap
             geo={geo}
             fill={fill}
             hatch={hatch}
-            label={`County map of ${meta.label.toLowerCase()} in ${year}`}
+            label={`County map of ${meta.label.toLowerCase()} in ${when}`}
             describe={describe}
             tooltip={tooltip}
             selected={county}
             onSelect={(f) => update({ county: f })}
-            version={`${year}-${metric}-${rows.length}`}
+            version={`${isYear ? year : period.period}-${metric}-${rows.length}`}
           />
         )}
         <figcaption>
-          Counties with claims in {year}, by {meta.label.toLowerCase()}. Grey: fewer than{" "}
-          {MIN_MAP_CLAIMS} claims that year. Hatched: the county was in a designation gap. Hover,
+          Counties with claims in {when}, by {meta.label.toLowerCase()}. Grey: fewer than{" "}
+          {MIN_MAP_CLAIMS} claims {isYear ? "that year" : "in the period"}. Hatched: the county was in a designation gap
+          {isYear ? "" : " in at least one year of the period"}. Hover,
           tap, or focus the map and use the arrow keys for details. Puerto Rico and the other
           territories are listed below the map.
           {cy.state === "loading" && " Loading…"}
@@ -362,7 +467,7 @@ function MapView({
           <h2 id="county-panel-h" className="visually-hidden">
             Selected county
           </h2>
-          <CountyDetails r={byFips.get(county)} fips={county} counties={counties} year={year} />
+          <CountyDetails r={byFips.get(county)} fips={county} counties={counties} when={when} noun={noun} early={early} />
           <p>
             <button type="button" className="more" onClick={() => update({ county: null })}>
               Clear selection
@@ -373,7 +478,7 @@ function MapView({
 
       {offMap.length > 0 && (
         <>
-          <h2 id={ids.terr}>Not on the map: territories, {year}</h2>
+          <h2 id={ids.terr}>Not on the map: territories, {when}</h2>
           <div className="table-scroll" role="region" aria-labelledby={ids.terr} tabIndex={0}>
             <table className="ranges">
               <thead>
@@ -409,16 +514,16 @@ function MapView({
       )}
 
       <h2 id={ids.top}>
-        Top 20 counties, {year}: {meta.label.toLowerCase()}
+        Top 20 counties, {when}: {meta.label.toLowerCase()}
       </h2>
       {share && (
         <p className="note">
-          Only counties with at least {MIN_SHARE_TOP_CLAIMS} claims in {year}: a share of a handful
+          Only counties with at least {MIN_SHARE_TOP_CLAIMS} claims in {when}: a share of a handful
           of claims says little. Equal shares are ordered by the number of claims outside.
         </p>
       )}
       {top.length === 0 ? (
-        <p>No county has {meta.label.toLowerCase()} above zero in {year}.</p>
+        <p>No county has {meta.label.toLowerCase()} above zero in {when}.</p>
       ) : (
         <div className="table-scroll" role="region" aria-labelledby={ids.top} tabIndex={0}>
           <table className="ranges">

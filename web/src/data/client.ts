@@ -6,8 +6,11 @@
 // the manifest is re-read once and the file fetched from the current run.
 import type {
   Counties,
+  CountyPeriod,
+  CountyPeriodIndex,
   CountyYear,
   CountyYearIndex,
+  DeclarationLag,
   Disaster,
   DisastersIndex,
   Events,
@@ -25,6 +28,9 @@ export type RunPath =
   | "events.json"
   | "county_year/index.json"
   | `county_year/${number}.json`
+  | "county_period/index.json"
+  | `county_period/${CountyPeriod["period"]}.json`
+  | "declaration_lag.json"
   | "disasters/index.json"
   | `disasters/${number}.json`;
 
@@ -51,6 +57,10 @@ export interface DataClient {
   counties(): Promise<Counties>;
   countyYearIndex(): Promise<CountyYearIndex>;
   countyYear(year: number): Promise<CountyYear>;
+  /** Multi-year map periods (exports from 2026-12-02 on; older runs 404). */
+  countyPeriodIndex(): Promise<CountyPeriodIndex>;
+  countyPeriod(period: CountyPeriod["period"]): Promise<CountyPeriod>;
+  declarationLag(): Promise<DeclarationLag>;
   disastersIndex(): Promise<DisastersIndex>;
   disaster(n: number): Promise<Disaster>;
   events(): Promise<Events>;
@@ -125,6 +135,9 @@ export function createDataClient({ base = "/data", fetchImpl }: DataClientOption
     counties: () => file<Counties>("counties.json"),
     countyYearIndex: () => file<CountyYearIndex>("county_year/index.json"),
     countyYear: (y) => file<CountyYear>(`county_year/${y}.json`),
+    countyPeriodIndex: () => file<CountyPeriodIndex>("county_period/index.json"),
+    countyPeriod: (p) => file<CountyPeriod>(`county_period/${p}.json`),
+    declarationLag: () => file<DeclarationLag>("declaration_lag.json"),
     disastersIndex: () => file<DisastersIndex>("disasters/index.json"),
     disaster: (n) => file<Disaster>(`disasters/${n}.json`),
     events: () => file<Events>("events.json"),

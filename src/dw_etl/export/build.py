@@ -105,6 +105,24 @@ TOTALS = {
                sum(paid_outside_state_declared), sum(paid_outside_undeclared),
                sum(flood_declarations)
           FROM mart.mv_county_year_flood GROUP BY year ORDER BY year""",
+    "county_period": """
+        WITH p(period, y0, y1) AS (VALUES ('all_1986_plus', 1986, 9999), ('1986-89', 1986, 1989),
+             ('1990s', 1990, 1999), ('2000s', 2000, 2009), ('2010s', 2010, 2019),
+             ('2020-26', 2020, 9999))
+        SELECT p.period, count(DISTINCT m.fips5), sum(claims), sum(matched),
+               sum(outside_state_declared), sum(outside_undeclared), sum(paid_total),
+               sum(paid_matched), sum(paid_outside_state_declared), sum(paid_outside_undeclared),
+               sum(flood_declarations), count(DISTINCT m.fips5) FILTER (WHERE in_designation_gap)
+          FROM p JOIN mart.mv_county_year_flood m ON m.year BETWEEN p.y0 AND p.y1
+         GROUP BY p.period ORDER BY p.period""",
+    "declaration_lag": """
+        WITH b AS (SELECT max(year) - 5 AS y0, max(year) - 1 AS y1 FROM mart.mv_county_year_flood)
+        SELECT count(*),
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY declaration_date - incident_begin_date),
+               percentile_cont(0.9) WITHIN GROUP (ORDER BY declaration_date - incident_begin_date)
+          FROM mart.v_disaster_claims, b
+         WHERE is_flood_relevant AND declaration_type = 'DR'
+           AND extract(year FROM incident_begin_date) BETWEEN b.y0 AND b.y1""",
     "county_year_all": """
         SELECT count(*), sum(claims), sum(matched), sum(outside_state_declared),
                sum(outside_undeclared), sum(paid_total), sum(paid_matched),
@@ -184,6 +202,81 @@ def build_county_years(rows: list[dict]) -> tuple[dict, dict[int, dict]]:
     return index, by_year
 
 
+# Multi-year map periods: the headline's periods (loss years 1986+) plus all of them together.
+# None = open end: up to the latest loss year in the data (as the headline's 2020-26, V006).
+PERIOD_YEARS = {"all_1986_plus": (1986, None), "1986-89": (1986, 1989), "1990s": (1990, 1999),
+                "2000s": (2000, 2009), "2010s": (2010, 2019), "2020-26": (2020, None)}
+_SUM_COLS = ["claims", "matched", "outside_state_declared", "outside_undeclared", "paid_total",
+             "paid_matched", "paid_outside_state_declared", "paid_outside_undeclared",
+             "flood_declarations"]
+
+
+def build_county_periods(rows: list[dict]) -> tuple[dict, dict[str, dict]]:
+    """county_period/index.json and one payload per period: mv_county_year_flood summed over the
+    period's loss years (exact sums, then rounded once), gap = any year in a gap."""
+    cols = columns("county_period")
+    latest = max((int(r["year"]) for r in rows), default=None)
+    per: dict[str, dict] = {}
+    for period, (y0, y1) in PERIOD_YEARS.items():
+        hi = latest if y1 is None else y1
+        acc: dict[str, dict] = {}
+        years = set()
+        for r in rows:
+            y = int(r["year"])
+            if y < y0 or latest is None or y > hi:
+                continue
+            years.add(y)
+            a = acc.setdefault(r["fips5"], {"fips5": r["fips5"], "in_designation_gap": False,
+                                            **{k: Decimal(0) for k in _SUM_COLS}})
+            a["in_designation_gap"] = a["in_designation_gap"] or bool(r["in_designation_gap"])
+            for k in _SUM_COLS:
+                a[k] += Decimal(r[k] or 0)
+        if not acc:
+            continue
+        per[period] = {"schema_version": SCHEMA_VERSION, "period": period, "first_year": y0,
+                       "last_year": max(years), "is_open": latest in years, "columns": cols,
+                       "rows": [row(cols, a) for _, a in sorted(acc.items())]}
+    metrics = [c for c in cols if c not in ("fips5", "in_designation_gap")]
+    ranges = {}
+    for m in metrics:
+        i = cols.index(m)
+        allv = [r[i] for p in per.values() for r in p["rows"]]
+        ranges[m] = {"min": min(allv, default=0), "max": max(allv, default=0)}
+    index = {"schema_version": SCHEMA_VERSION,
+             "periods": [{"period": k, "first_year": p["first_year"], "last_year": p["last_year"],
+                          "is_open": p["is_open"], "rows": len(p["rows"])} for k, p in per.items()],
+             "metrics": ranges}
+    return index, per
+
+
+def _percentile_cont(xs: list[int], q: float) -> float | None:
+    """PostgreSQL percentile_cont: linear interpolation between the closest ranks."""
+    if not xs:
+        return None
+    s = sorted(xs)
+    pos = q * (len(s) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo)
+
+
+def _whole(v: float | None) -> int | None:
+    return None if v is None else int(Decimal(str(v)).quantize(Decimal(1), ROUND_HALF_UP))
+
+
+def build_declaration_lag(disaster_rows: list[dict], latest_year: int | None) -> dict:
+    """Days from incident begin to declaration for flood-relevant DRs with incidents in the five
+    complete loss years before the latest one (from the same rows as disasters/index.json)."""
+    y0, y1 = (latest_year - 5, latest_year - 1) if latest_year else (0, -1)
+    lags = [(r["declaration_date"] - r["incident_begin_date"]).days for r in disaster_rows
+            if r["declaration_type"].strip() == "DR" and r["incident_begin_date"] is not None
+            and r["declaration_date"] is not None and y0 <= r["incident_begin_date"].year <= y1]
+    return {"schema_version": SCHEMA_VERSION, "declaration_type": "DR",
+            "first_incident_year": y0, "last_incident_year": y1, "declarations": len(lags),
+            "median_days": _whole(_percentile_cont(lags, 0.5)),
+            "p90_days": _whole(_percentile_cont(lags, 0.9))}
+
+
 def build_disasters(index_rows: list[dict], county_rows: list[dict]) -> tuple[dict, dict[int, dict]]:
     """disasters/index.json (flood-relevant declarations) and one payload per declaration with
     matched claims."""
@@ -226,6 +319,12 @@ def build_run_files(snap: Snapshot) -> dict[str, dict]:
     out["county_year/index.json"] = cy_index
     for y, p in sorted(cy.items()):
         out[f"county_year/{y}.json"] = p
+    cp_index, cp = build_county_periods(snap.county_year)
+    out["county_period/index.json"] = cp_index
+    for k, p in cp.items():
+        out[f"county_period/{k}.json"] = p
+    latest = max((int(r["year"]) for r in snap.county_year), default=None)
+    out["declaration_lag.json"] = build_declaration_lag(snap.disasters, latest)
     d_index, per = build_disasters(snap.disasters, snap.disaster_counties)
     out["disasters/index.json"] = d_index
     for n, p in sorted(per.items()):
@@ -237,6 +336,8 @@ def build_run_files(snap: Snapshot) -> dict[str, dict]:
 def schema_for(path: str) -> str:
     if path.startswith("county_year/"):
         return "county_year_index" if path.endswith("index.json") else "county_year"
+    if path.startswith("county_period/"):
+        return "county_period_index" if path.endswith("index.json") else "county_period"
     if path.startswith("disasters/"):
         return "disasters_index" if path.endswith("index.json") else "disaster"
     return path.removesuffix(".json")
@@ -249,6 +350,8 @@ def row_count(payload: dict) -> int:
         return len(payload["counties"])
     if "years" in payload:
         return len(payload["years"])
+    if "periods" in payload:
+        return len(payload["periods"])
     return 0
 
 

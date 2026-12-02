@@ -127,6 +127,48 @@ def reconcile(raw: dict[str, bytes], totals: dict) -> list[str]:
         if not _money_ok(grand[k], sql[k], grand["rows"]):
             errs.append(f"county_year total {k} {grand[k]} != MV {sql[k]}")
 
+    # --- county_period: each period's file against the MV summed over its years
+    pidx = json.loads(raw["county_period/index.json"])
+    sql_p = {r[0]: r[1:] for r in totals["county_period"]}
+    have_p = {x["period"] for x in pidx["periods"]}
+    if have_p != set(sql_p):
+        errs.append(f"county_period periods {sorted(have_p ^ set(sql_p))} differ from the MV")
+    for x in pidx["periods"]:
+        path = f"county_period/{x['period']}.json"
+        if path not in raw:
+            errs.append(f"{path} missing")
+            continue
+        p, c = _table(raw, path)
+        if len(p["rows"]) != x["rows"] or p["period"] != x["period"]:
+            errs.append(f"{path}: index says {x['rows']} rows, file has {len(p['rows'])}")
+        missing = {r[c["fips5"]] for r in p["rows"]} - counties.keys()
+        if missing:
+            errs.append(f"{path}: fips not in counties.json: {sorted(missing)[:5]}")
+        s = sql_p.get(x["period"])
+        if s is None:
+            continue
+        n, *sums, gaps = s
+        sql = dict(zip(cnt_cols + money_cols + ["flood_declarations"], sums))
+        if len(p["rows"]) != n:
+            errs.append(f"{path}: {len(p['rows'])} rows, MV {n}")
+        for k in cnt_cols + ["flood_declarations"]:
+            if _sum(p, c[k]) != sql[k]:
+                errs.append(f"{path}: {k} {_sum(p, c[k])} != MV {sql[k]}")
+        for k in money_cols:
+            if not _money_ok(_sum(p, c[k]), sql[k], len(p["rows"])):
+                errs.append(f"{path}: {k} {_sum(p, c[k])} != MV {sql[k]}")
+        g = sum(1 for r in p["rows"] if r[c["in_designation_gap"]])
+        if g != gaps:
+            errs.append(f"{path}: {g} counties in a designation gap, MV {gaps}")
+
+    # --- declaration lag: the export's percentiles against PostgreSQL's percentile_cont
+    lag = json.loads(raw["declaration_lag.json"])
+    n, med, p90 = totals["declaration_lag"][0]
+    whole = lambda v: None if v is None else int(Decimal(str(v)).quantize(Decimal(1), ROUND_HALF_UP))
+    if (lag["declarations"], lag["median_days"], lag["p90_days"]) != (n, whole(med), whole(p90)):
+        errs.append(f"declaration_lag ({lag['declarations']}, {lag['median_days']}, "
+                    f"{lag['p90_days']}) != SQL ({n}, {whole(med)}, {whole(p90)})")
+
     # --- disasters
     di, dc = _table(raw, "disasters/index.json")
     index_claims = {r[dc["disaster_number"]]: r[dc["claims"]] for r in di["rows"]}

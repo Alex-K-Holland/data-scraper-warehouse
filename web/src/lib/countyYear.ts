@@ -1,6 +1,6 @@
 // County × year data for the map: metrics, the fixed color bins, rows for tables.
 import { records } from "../data/table";
-import type { Counties, CountyYear, CountyYearIndex } from "../data/types";
+import type { Counties, CountyPeriod, CountyPeriodIndex, CountyYear } from "../data/types";
 import { formatCount, formatUSDCompact } from "./format";
 
 export type MetricKey = "lower" | "upper" | "claims" | "dollars";
@@ -47,7 +47,8 @@ export interface CountyYearRec {
   flood_declarations: number;
 }
 
-export function countyYearRecords(cy: CountyYear): CountyYearRec[] {
+/** Rows of a county_year or county_period file (same columns). */
+export function countyYearRecords(cy: CountyYear | CountyPeriod): CountyYearRec[] {
   return records(cy) as CountyYearRec[];
 }
 
@@ -83,7 +84,12 @@ export function shares(r: CountyYearRec): { lower: number | null; upper: number 
  * The upper end of a count metric over ALL county-years (from county_year/index.json), so one
  * color scale serves every year. Share metrics use the fixed SHARE_BINS instead.
  */
-export function metricMax(idx: CountyYearIndex, m: "claims" | "dollars"): number {
+/** Either index (county_year or county_period): both carry per-metric maxima. */
+export interface MetricRanges {
+  metrics: { claims: { max: number }; paid_outside_undeclared: { max: number } };
+}
+
+export function metricMax(idx: MetricRanges, m: "claims" | "dollars"): number {
   return m === "claims" ? idx.metrics.claims.max : idx.metrics.paid_outside_undeclared.max;
 }
 
@@ -123,7 +129,7 @@ export const SHARE_BINS: Bins = {
 };
 
 /** The color bins of a metric: fixed for shares, from the index for counts and dollars. */
-export function binsFor(idx: CountyYearIndex, m: MetricKey): Bins {
+export function binsFor(idx: MetricRanges, m: MetricKey): Bins {
   return m === "lower" || m === "upper" ? SHARE_BINS : makeBins(metricMax(idx, m), m === "dollars");
 }
 
@@ -224,7 +230,7 @@ export function formatCountRange(lo: number, hi: number): string {
  * Slider years: FIRST_MAP_YEAR..latest year in the index. The default is the latest complete
  * year: the latest year in the data is still receiving claims (the open period, "to date").
  */
-export function mapYears(idx: CountyYearIndex): { min: number; max: number; dflt: number; available: Set<number> } {
+export function mapYears(idx: { years: { year: number }[] }): { min: number; max: number; dflt: number; available: Set<number> } {
   const ys = idx.years.map((y) => y.year);
   const max = Math.max(FIRST_MAP_YEAR, ...ys);
   return { min: FIRST_MAP_YEAR, max, dflt: Math.max(FIRST_MAP_YEAR, max - 1), available: new Set(ys) };
@@ -237,3 +243,49 @@ export function parseYear(v: string | null, min: number, max: number, dflt: numb
 }
 
 export const isFips = (v: string | null): v is string => !!v && /^\d{5}$/.test(v);
+
+// ---------------------------------------------------------------------------- multi-year view
+export type MapViewKind = "period" | "year";
+export type PeriodKey = CountyPeriod["period"];
+export type PeriodInfo = CountyPeriodIndex["periods"][number];
+export const DEFAULT_PERIOD: PeriodKey = "all_1986_plus";
+
+/**
+ * ?view=period|year. Without it: the year view when ?year= is given (links from before the
+ * period view), else the period view. Without period files (an older export) always the year view.
+ */
+export function parseView(params: URLSearchParams, hasPeriods: boolean): MapViewKind {
+  if (!hasPeriods) return "year";
+  const v = params.get("view");
+  if (v === "period" || v === "year") return v;
+  return params.has("year") ? "year" : "period";
+}
+
+/** ?period= among the exported periods, else the default (or the first available). */
+export function parsePeriod(v: string | null, periods: PeriodInfo[]): PeriodInfo | undefined {
+  return periods.find((p) => p.period === v) ?? periods.find((p) => p.period === DEFAULT_PERIOD) ?? periods[0];
+}
+
+/** "1986–2026, all years (2026 to date)", "1990–1999", "2020–2026 (2026 to date)". */
+export function periodLabel(p: PeriodInfo): string {
+  const range = `${p.first_year}–${p.last_year}`;
+  const open = p.is_open ? ` (${p.last_year} to date)` : "";
+  return p.period === "all_1986_plus" ? `${range}, all years${open}` : `${range}${open}`;
+}
+
+/** Totals of `rows` minus those of `minus` (a period without its open year). */
+export function totalsWithout(rows: CountyYearRec[], minus: CountyYearRec[]) {
+  const sum = (rs: CountyYearRec[]) =>
+    rs.reduce(
+      (a, r) => ({ claims: a.claims + r.claims, m: a.m + r.matched, o1: a.o1 + r.outside_state_declared, o2: a.o2 + r.outside_undeclared }),
+      { claims: 0, m: 0, o1: 0, o2: 0 },
+    );
+  const a = sum(rows);
+  const b = sum(minus);
+  const claims = a.claims - b.claims;
+  const m = a.m - b.m;
+  const o1 = a.o1 - b.o1;
+  const o2 = a.o2 - b.o2;
+  const d = m + o1 + o2;
+  return { claims, lower: d ? (100 * o2) / d : null, upper: d ? (100 * (o1 + o2)) / d : null };
+}

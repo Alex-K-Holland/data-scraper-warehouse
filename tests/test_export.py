@@ -22,7 +22,16 @@ import pytest
 
 from dw_etl import export
 from dw_etl.export import ValidationError, make_run_id, prepare, run_export, validate
-from dw_etl.export.build import Snapshot, build_run_files, convert, dumps, schema_for
+from dw_etl.export.build import (
+    PERIOD_YEARS,
+    Snapshot,
+    build_county_periods,
+    build_declaration_lag,
+    build_run_files,
+    convert,
+    dumps,
+    schema_for,
+)
 from dw_etl.export.dest import (
     CACHE_MANIFEST,
     CACHE_RUN,
@@ -139,7 +148,33 @@ def totals_of(s: Snapshot) -> dict:
         "disaster_all": [(len(dc), sum(r["claims"] for r in dc), sum(r["paid"] for r in dc))],
         "events_all": [(len(s.events), sum(r["claims"] for r in s.events),
                         sum(r["paid"] for r in s.events))],
+        "county_period": _period_totals(s, keys),
+        "declaration_lag": [_lag_sql(s)],
     }
+
+
+def _period_totals(s: Snapshot, keys: list[str]) -> list[tuple]:
+    out = []
+    for period, (y0, y1) in PERIOD_YEARS.items():
+        rs = [r for r in s.county_year if y0 <= r["year"] <= (y1 or 9999)]
+        if rs:
+            out.append((period, len({r["fips5"] for r in rs}), *(sum(r[k] for r in rs) for k in keys),
+                        len({r["fips5"] for r in rs if r["in_designation_gap"]})))
+    return out
+
+
+def _lag_sql(s: Snapshot) -> tuple:
+    """statistics.quantiles(method='inclusive') == percentile_cont; independent of the builder."""
+    import statistics
+    latest = max(r["year"] for r in s.county_year)
+    lags = [(d["declaration_date"] - d["incident_begin_date"]).days for d in s.disasters
+            if d["declaration_type"] == "DR" and latest - 5 <= d["incident_begin_date"].year <= latest - 1]
+    if not lags:
+        return (0, None, None)
+    if len(lags) == 1:
+        return (1, float(lags[0]), float(lags[0]))
+    q = statistics.quantiles(lags, n=10, method="inclusive")
+    return (len(lags), statistics.median(lags), q[8])
 
 
 @pytest.fixture
@@ -175,6 +210,8 @@ def test_build_files_layout_and_rows():
     files = build_run_files(synthetic())
     assert set(files) == {"headline.json", "counties.json", "county_year/index.json",
                           "county_year/1980.json", "county_year/1995.json",
+                          "county_period/index.json", "county_period/all_1986_plus.json",
+                          "county_period/1990s.json", "declaration_lag.json",
                           "disasters/index.json", "disasters/1049.json", "events.json"}
     h = files["headline.json"]
     allall = h["rows"][1]
@@ -186,6 +223,48 @@ def test_build_files_layout_and_rows():
     assert files["county_year/1980.json"]["is_reliable_period"] is False
     assert files["counties.json"]["counties"]["22071"] == ["Orleans", "LA"]
     assert files["events.json"]["rows"][0][:3] == ["48001", "1995-03-01", "outside_undeclared"]
+
+
+def test_county_periods_sum_years_and_flag_any_gap():
+    rows = [cy("48001", 1985, 1, 0, 0, "1", "0", "0"),            # before 1986: in no period
+            cy("48001", 1995, 5, 1, 2, "0.40", "0.40", "0.40", decl=1),
+            cy("48001", 1999, 1, 0, 1, "0.40", "0.40", "0.40", gap=True),
+            cy("48001", 2021, 0, 0, 3, "0", "0", "10.25"),
+            cy("22071", 2026, 2, 1, 0, "5", "1", "0", decl=2)]
+    idx, per = build_county_periods(rows)
+    assert list(per) == ["all_1986_plus", "1990s", "2020-26"]
+    p = per["1990s"]
+    c = {k: i for i, k in enumerate(p["columns"])}
+    (r,) = p["rows"]
+    assert r[c["fips5"]] == "48001" and r[c["in_designation_gap"]] is True
+    assert [r[c[k]] for k in ("claims", "matched", "outside_undeclared", "flood_declarations")] == [10, 6, 3, 1]
+    assert r[c["paid_matched"]] == 1  # 0.40 + 0.40 summed exactly, then rounded once
+    assert (p["first_year"], p["last_year"], p["is_open"]) == (1990, 1999, False)
+    a = per["all_1986_plus"]
+    assert (a["first_year"], a["last_year"], a["is_open"], len(a["rows"])) == (1986, 2026, True, 2)
+    assert per["2020-26"]["is_open"] is True
+    assert idx["periods"][0] == {"period": "all_1986_plus", "first_year": 1986, "last_year": 2026,
+                                 "is_open": True, "rows": 2}
+    assert idx["metrics"]["claims"] == {"min": 3, "max": 13}
+
+
+def _dr(n, begin, declared, kind="DR"):
+    return dict(disaster_number=n, declaration_type=kind, incident_begin_date=begin,
+                declaration_date=declared)
+
+
+def test_declaration_lag_median_and_p90_like_percentile_cont():
+    d = date
+    rows = [_dr(1, d(2021, 1, 1), d(2021, 1, 11)), _dr(2, d(2022, 1, 1), d(2022, 1, 21)),
+            _dr(3, d(2023, 1, 1), d(2023, 1, 31)), _dr(4, d(2025, 1, 1), d(2025, 4, 11)),  # 100
+            _dr(5, d(2025, 6, 1), d(2025, 6, 2), kind="EM"),       # EMs are not in the basis
+            _dr(6, d(2020, 1, 1), d(2020, 12, 1)),                 # before the five years
+            _dr(7, d(2026, 1, 1), d(2026, 9, 1))]                  # the open year
+    lag = build_declaration_lag(rows, 2026)
+    # lags 10, 20, 30, 100: median 25; p90 at rank 2.7 -> 30 + 0.7 * 70 = 79
+    assert lag == {"schema_version": 1, "declaration_type": "DR", "first_incident_year": 2021,
+                   "last_incident_year": 2025, "declarations": 4, "median_days": 25, "p90_days": 79}
+    assert build_declaration_lag([], 2026)["median_days"] is None
 
 
 def test_run_id_format():
@@ -205,6 +284,7 @@ def test_every_built_file_validates():
     lambda f: f["events.json"]["rows"][0].__setitem__(2, "matched"),         # bad status
     lambda f: f["counties.json"]["counties"].__setitem__("123", ["X", "TX"]),  # bad fips
     lambda f: f["county_year/1995.json"].__setitem__("extra", 1),            # unknown key
+    lambda f: f["county_period/1990s.json"].__setitem__("period", "1980s"),  # unknown period
 ])
 def test_schema_rejects_bad_payloads(mutate):
     files = build_run_files(synthetic())
@@ -241,6 +321,10 @@ def test_reconcile_passes_on_consistent_data():
      "pct_outside_upper_claims"),
     (lambda s: s.headline[3].__setitem__("claims", 1), "state rows sum"),
     (lambda s: s.counties.pop(0), "fips not in counties.json"),
+    (lambda s: s.totals["county_period"].__setitem__(
+        0, (*s.totals["county_period"][0][:2], 1, *s.totals["county_period"][0][3:])),
+     "county_period/all_1986_plus.json: claims"),
+    (lambda s: s.totals.__setitem__("declaration_lag", [(1, 5.0, 9.0)]), "declaration_lag"),
 ])
 def test_reconcile_detects_mismatches(tamper, needle):
     s = synthetic()
