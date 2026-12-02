@@ -137,7 +137,7 @@ export function DisastersPage() {
               {rows.slice(0, shown).map((d) => (
                 <tr key={d.disaster_number}>
                   <th scope="row">
-                    <Link to={`/disasters/${d.disaster_number}`}>{d.declaration_string}</Link>
+                    <Link to={`/disasters/${d.disaster_number}`} className="nowrap">{d.declaration_string}</Link>
                     <span className="visually-hidden">, {TYPE_LABEL[d.declaration_type]}</span>
                   </th>
                   <td>

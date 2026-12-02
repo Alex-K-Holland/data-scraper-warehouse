@@ -1,7 +1,7 @@
 import { data } from "../data/client";
 import { useData } from "../data/useData";
 import { lagMonths } from "../lib/lag";
-import { formatCount } from "../lib/format";
+import { formatCount, formatYearRange } from "../lib/format";
 
 const WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 
@@ -42,7 +42,7 @@ export function LagBasis() {
   return (
     <>
       the {formatCount(l.declarations)} flood-related major-disaster (DR) declarations with incidents
-      in {l.first_incident_year}–{l.last_incident_year}: days from the incident's begin date to the
+      in {formatYearRange(l.first_incident_year, l.last_incident_year)}: days from the incident's begin date to the
       declaration date, median {l.median_days} and 90th percentile {l.p90_days} (computed by every
       export, file <code>declaration_lag.json</code>)
     </>

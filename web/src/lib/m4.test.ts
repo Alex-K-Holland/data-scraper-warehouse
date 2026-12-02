@@ -21,6 +21,9 @@ import {
   shares,
   topCounties,
   yearTotals,
+  MIN_SHARE_TOP_CLAIMS,
+  placeName,
+  placeNameShort,
   parsePeriod,
   parseView,
   periodLabel,
@@ -28,7 +31,7 @@ import {
   type PeriodInfo,
 } from "./countyYear";
 import { disasterRecords, filterDisasters, incidentPeriod, relevanceLabel, sortDisasters } from "./disasters";
-import { eventRecords, filterEvents, formatGap, gapSide, sortEvents } from "./events";
+import { eventBadges, eventRecords, filterEvents, formatGap, gapSide, sortEvents } from "./events";
 import { decodeGeo, neighbor } from "./geo";
 import { nextSort } from "./sort";
 import countiesTopo from "us-atlas/counties-10m.json?raw";
@@ -107,6 +110,21 @@ describe("county-year metrics", () => {
     expect(topCounties(recs, "upper", 1).map((r) => r.fips5)).toEqual(["22071"]);
     expect(topCounties(recs, "claims").map((r) => r.fips5)).toEqual(["48201", "22071", "01001"]);
     expect(topCounties(recs, "dollars").map((r) => r.fips5)).toEqual(["48201", "22071", "01001"]);
+  });
+
+  it("top counties for a period: shares only from >= 100 claims", () => {
+    // 22071 has 50 claims: enough for a single year, not for a period.
+    expect(MIN_SHARE_TOP_CLAIMS).toEqual({ year: 25, period: 100 });
+    expect(topCounties(recs, "lower", 20, "period").map((r) => r.fips5)).toEqual(["48201"]);
+    expect(topCounties(recs, "claims", 20, "period").map((r) => r.fips5)).toEqual(["48201", "22071", "01001"]);
+  });
+
+  it("place names: no repeat when the area is named like its territory", () => {
+    expect(placeName({ name: "Guam", state: "GU" })).toBe("Guam");
+    expect(placeName({ name: "Orleans Parish", state: "LA" })).toBe("Orleans Parish, Louisiana");
+    expect(placeNameShort({ name: "Guam", state: "GU" })).toBe("Guam");
+    expect(placeNameShort({ name: "Orleans Parish", state: "LA" })).toBe("Orleans Parish, LA");
+    expect(placeName({ name: "County 99999", state: "" })).toBe("County 99999");
   });
 
   it("year totals for the open-year note", () => {
@@ -200,6 +218,12 @@ describe("undeclared flood events", () => {
     expect(filterEvents(recs, { includeStateDeclared: true, includeEarly: false }, st).length).toBe(3);
     expect(filterEvents(recs, { includeStateDeclared: true, includeEarly: true }, st).length).toBe(4);
     expect(filterEvents(recs, { includeStateDeclared: true, includeEarly: true, state: "TX" }, st).length).toBe(2);
+  });
+  it("badges: designation gap (Orleans 1995, in a gap) and before 1986", () => {
+    expect(eventBadges(recs[0]!)).toEqual(["designation gap"]);
+    expect(eventBadges(recs[1]!)).toEqual([]);
+    expect(eventBadges(recs[2]!)).toEqual(["before 1986"]);
+    expect(eventBadges({ in_designation_gap: true, is_reliable_period: false })).toEqual(["designation gap", "before 1986"]);
   });
   it("sorts, nulls last", () => {
     expect(sortEvents(recs, "claims", "desc").map((e) => e.claims)).toEqual([11863, 500, 20, 10]);

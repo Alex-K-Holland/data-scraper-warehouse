@@ -75,7 +75,7 @@ export function DisasterDetail() {
     <>
       <p className="breadcrumb"><Link to="/disasters">All declarations</Link></p>
       <h1>
-        {rec.declaration_string}: {rec.title}
+        <span className="nowrap">{rec.declaration_string}</span>: {rec.title}
       </h1>
       <dl className="facts">
         <dt>Type</dt><dd>{TYPE_LABEL[rec.declaration_type]} ({rec.declaration_type}), incident type {rec.incident_type}</dd>

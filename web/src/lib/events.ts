@@ -19,6 +19,14 @@ export interface EventRec {
   gap_days: number | null;
 }
 
+/** Badges shown next to an event's county: designation gap, and before 1986 (less reliable). */
+export function eventBadges(e: Pick<EventRec, "in_designation_gap" | "is_reliable_period">): string[] {
+  const b: string[] = [];
+  if (e.in_designation_gap) b.push("designation gap");
+  if (!e.is_reliable_period) b.push("before 1986");
+  return b;
+}
+
 export function eventRecords(e: Events): EventRec[] {
   return records(e) as EventRec[];
 }

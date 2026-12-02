@@ -19,6 +19,16 @@ export function formatPct(v: number | null | undefined, digits = 1): string {
   return `${v.toFixed(digits)}%`;
 }
 
+/**
+ * A range "lo–hi", or one value when both ends format identically (so "$1.2 million–$1.2
+ * million" and "100.0–100.0%" never appear). The site-wide rule for every range.
+ */
+export function formatRange<T>(lo: T, hi: T, fmt: (v: T) => string): string {
+  const a = fmt(lo);
+  const b = fmt(hi);
+  return a === b ? a : `${a}–${b}`;
+}
+
 /** "20.7–23.9%": a lower–upper bound range with one % sign. */
 export function formatPctRange(
   lower: number | null | undefined,
@@ -28,8 +38,8 @@ export function formatPctRange(
   if (lower == null || upper == null || !Number.isFinite(lower) || !Number.isFinite(upper)) {
     return DASH;
   }
-  if (lower.toFixed(digits) === upper.toFixed(digits)) return formatPct(lower, digits);
-  return `${lower.toFixed(digits)}–${upper.toFixed(digits)}%`;
+  const r = formatRange(lower, upper, (v) => v.toFixed(digits));
+  return `${r}%`;
 }
 
 export function formatUSD(v: number | null | undefined): string {
@@ -44,6 +54,21 @@ export function formatUSDCompact(v: number | null | undefined): string {
   if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(1)} billion`;
   if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(1)} million`;
   return usd.format(v);
+}
+
+/** "$1.2 million–$3.4 million", or one value when both ends format identically. */
+export function formatUSDRange(lo: number, hi: number): string {
+  return formatRange(lo, hi, formatUSDCompact);
+}
+
+/** "37–294", or one value when both ends format identically. */
+export function formatCountRange(lo: number, hi: number): string {
+  return formatRange(lo, hi, formatCount);
+}
+
+/** "1986–2026", or "2026" for a single year. */
+export function formatYearRange(lo: number, hi: number): string {
+  return formatRange(lo, hi, String);
 }
 
 const dateFmt = new Intl.DateTimeFormat("en-US", {
