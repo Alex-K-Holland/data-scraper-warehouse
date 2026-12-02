@@ -42,8 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--nightly", action="store_true",
                    help="do nothing unless DW_EXPORT_ENABLED is true (for dw-etl-daily.sh)")
     e.add_argument("--keep", type=_positive, default=3, help="run prefixes to keep (default 3)")
-    e.add_argument("--expected", default=os.environ.get("DW_EXPORT_EXPECTED"),
-                   help="JSON with the pinned ALL/ALL headline figures (default: packaged)")
+    e.add_argument("--accept-headline-change", action="store_true",
+                   help="publish even if the national headline moved outside the tolerances "
+                        "(export/tolerance.py) vs the last published export; after review only")
     e.add_argument("--dry-run", action="store_true",
                    help="read, build, validate and reconcile; write nothing")
     args = ap.parse_args(argv)
@@ -81,11 +82,10 @@ def export_main(args) -> int:
         return 2
     from .export import run_export
     from .export.dest import parse_dest
-    from .export.reconcile import load_expected
+    from .export.tolerance import HeadlineChangeError
     from .load import try_lock
 
     dest = parse_dest(args.dest, public_manifest_url=os.environ.get("DW_EXPORT_PUBLIC_MANIFEST_URL"))
-    expected = load_expected(args.expected)
     # Reads mart.* as analyst_ro (DW_EXPORT_DSN, default: the PG* env with user=analyst_ro);
     # logs to meta.etl_runs on the ETL's own connection (PG* env, etl_writer on CT 220).
     read_dsn = os.environ.get("DW_EXPORT_DSN", "user=analyst_ro")
@@ -101,7 +101,11 @@ def export_main(args) -> int:
                 log.warning("run logging unavailable (%s)", str(exc).splitlines()[0])
         try:
             res = run_export(rconn, dest, log_conn=log_conn, force=args.force, keep=args.keep,
-                             expected=expected, dry_run=args.dry_run)
+                             accept_headline_change=args.accept_headline_change,
+                             dry_run=args.dry_run)
+        except HeadlineChangeError as exc:
+            log.error("export: %s", exc)
+            return 3
         finally:
             if log_conn is not None:
                 log_conn.close()

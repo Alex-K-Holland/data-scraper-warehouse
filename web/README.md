@@ -26,7 +26,8 @@ npm run dev
 
 ## Layout
 - `src/data/client.ts`: manifest → run files, cached per run; a 404 (run pruned while the tab was
-  open) re-reads the manifest once. `src/data/types.ts` is **generated** from the export's JSON
+  open) re-reads the manifest once. The public manifest is slim (run_id, data_as_of); the file
+  list with checksums is `runManifest()` (`/data/<run_id>/manifest.json`). `src/data/types.ts` is **generated** from the export's JSON
   Schemas (`python -m dw_etl.export.gen_ts > web/src/data/types.ts`); don't edit it.
 - `src/lib/`: formatting, headline derivations, state names, site constants, the Plot CSP helper.
 - `src/components/`: layout (header, footer with data date and FEMA attribution), period chart

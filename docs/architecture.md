@@ -104,12 +104,13 @@ Default privileges are set `FOR ROLE dw_owner`. New tables only get grants autom
 
   `v_county_year_summary` (V002/V004) was dropped in V006: superseded by `mv_county_year_flood`, nothing consumed it.
   **Reconciliation:** `mv_outside_state_period` ALL/ALL + pre-1986 claims = `fct_nfip_claim` (claims and `total_paid`); `mv_county_year_flood` + claims at county `000`/`00000` = `fct_nfip_claim`; `mv_disaster_county_claims` = matched claims. Checked in `tests/test_flood_matching.py` (synthetic) and, after a deploy, `tests/test_marts_prod.py` (`DW_VERIFY_DSN`, read-only).
-- `meta.etl_runs`: `run_id` (identity), `source`, `started_at`, `finished_at`, `status` (`running|success|failed|skipped`), `rows_loaded`, `params` (jsonb), `error`. `source` is free text: a dataset name, `transform`, or `export` (website export, Phase 3 M2; `params`: `run_id`, `dest`, `data_as_of`, `files`, `bytes`, `gzip_bytes`, `largest`, `pruned_runs`; `rows_loaded` NULL). The transform's change check ignores `transform` and `export` rows. `analyst_ro` has no access to `meta`, so a workstation export runs unlogged.
+- `meta.etl_runs`: `run_id` (identity), `source`, `started_at`, `finished_at`, `status` (`running|success|failed|skipped`), `rows_loaded`, `params` (jsonb), `error`. `source` is free text: a dataset name, `transform`, or `export` (website export, Phase 3 M2; `params`: `run_id`, `dest`, `data_as_of`, `files`, `bytes`, `gzip_bytes`, `largest`, `pruned_runs`; `rows_loaded` NULL). The transform's change check ignores `transform` and `export` rows. `analyst_ro` has no access to `meta`, so a workstation export runs unlogged. A failed export whose headline moved outside tolerance also records `params.headline_diff`; an accepted one `params.headline_change_accepted`.
 
 **pg_hba / listen:** `listen_addresses='*'`; only `hostssl` + `scram-sha-256` are allowed.
 | Role | Allowed from |
 |---|---|
-| `dw_migrator`, `analyst_ro` | 192.168.1.206, 192.168.1.221 |
+| `dw_migrator` | 192.168.1.206, 192.168.1.221 |
+| `analyst_ro` | 192.168.1.206, 192.168.1.221, 192.168.1.22 (CT 220, website export; added 2026-12-01) |
 | `etl_writer` | 192.168.1.22 |
 
 Connect from the workstation:

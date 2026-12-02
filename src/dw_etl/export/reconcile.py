@@ -1,12 +1,11 @@
 """Checks on the serialized files (parsed back from the bytes that will be uploaded) against
-independent SQL aggregates and the pinned headline figures. Any error aborts the export before
-anything is written, so no manifest ever points at a run that failed a check."""
+independent SQL aggregates. Any error aborts the export before anything is written, so no manifest
+ever points at a run that failed a check. (The headline is compared with the last published export
+in tolerance.py.)"""
 from __future__ import annotations
 
 import json
 from decimal import ROUND_HALF_UP, Decimal
-from importlib.resources import files
-from pathlib import Path
 
 
 class ReconciliationError(Exception):
@@ -15,18 +14,24 @@ class ReconciliationError(Exception):
         self.errors = errors
 
 
-def load_expected(path: str | None = None) -> dict:
-    """Pinned ALL/ALL headline figures. A FEMA reload that moves them aborts the export until
-    someone reviews the new numbers and updates the file (or points DW_EXPORT_EXPECTED at one)."""
-    text = (Path(path).read_text() if path
-            else (files(__package__) / "expected.json").read_text())
-    return json.loads(text)
-
-
 def pct(num: Decimal | int, den: Decimal | int, places: str = "0.01") -> Decimal | None:
     if not den:
         return None
     return (Decimal(100) * Decimal(num) / Decimal(den)).quantize(Decimal(places), ROUND_HALF_UP)
+
+
+def _ratios(r: list, c: dict[str, int]) -> dict[str, tuple]:
+    """(numerator, denominator) of the four outside shares of one headline row."""
+    m, o1, o2 = (r[c[k]] for k in ("matched", "outside_state_declared", "outside_undeclared"))
+    pm, p1, p2 = (r[c[k]] for k in ("paid_matched", "paid_outside_state_declared",
+                                    "paid_outside_undeclared"))
+    return {"pct_upper_claims": (o1 + o2, m + o1 + o2), "pct_lower_claims": (o2, m + o1 + o2),
+            "pct_upper_paid": (p1 + p2, pm + p1 + p2), "pct_lower_paid": (p2, pm + p1 + p2)}
+
+
+def outside_shares(r: list, c: dict[str, int], places: str = "0.01") -> dict[str, Decimal | None]:
+    """The four outside shares of one headline row, recomputed from its counts and dollars."""
+    return {k: pct(*v, places=places) for k, v in _ratios(r, c).items()}
 
 
 def _money_ok(file_sum: int, sql_sum, rows: int) -> bool:
@@ -43,7 +48,7 @@ def _sum(p: dict, i: int) -> int:
     return sum(r[i] or 0 for r in p["rows"])
 
 
-def reconcile(raw: dict[str, bytes], totals: dict, expected: dict | None) -> list[str]:
+def reconcile(raw: dict[str, bytes], totals: dict) -> list[str]:
     errs: list[str] = []
 
     # --- headline
@@ -59,27 +64,15 @@ def reconcile(raw: dict[str, bytes], totals: dict, expected: dict | None) -> lis
                      if r[c["period"]] == "ALL" and r[c["state"]] != "ALL")
         if states != a[c["claims"]]:
             errs.append(f"headline state rows sum to {states} claims, ALL/ALL has {a[c['claims']]}")
-        m, o1, o2 = (a[c[k]] for k in ("matched", "outside_state_declared", "outside_undeclared"))
-        pm, p1, p2 = (a[c[k]] for k in ("paid_matched", "paid_outside_state_declared",
-                                        "paid_outside_undeclared"))
-        ratios = {"pct_upper_claims": (o1 + o2, m + o1 + o2), "pct_lower_claims": (o2, m + o1 + o2),
-                  "pct_upper_paid": (p1 + p2, pm + p1 + p2), "pct_lower_paid": (p2, pm + p1 + p2)}
-        got = {"claims": a[c["claims"]], **{k: pct(*v) for k, v in ratios.items()}}
+        one_dp = outside_shares(a, c, places="0.1")
         published = {"pct_upper_claims": "pct_outside_upper_claims",
                      "pct_lower_claims": "pct_outside_lower_claims",
                      "pct_upper_paid": "pct_outside_upper_paid",
                      "pct_lower_paid": "pct_outside_lower_paid"}
         for k, col in published.items():
             # the 1-dp share the site shows must match the share recomputed from the file
-            one = pct(*ratios[k], places="0.1")
-            if one is not None and Decimal(str(a[c[col]])) != one:
-                errs.append(f"headline {col} {a[c[col]]} != recomputed {one}")
-        for k, want in (expected or {}).items():
-            if k.startswith("_"):
-                continue
-            g = got.get(k)
-            if g is None or Decimal(str(g)) != Decimal(str(want)):
-                errs.append(f"headline ALL/ALL {k} = {g}, expected {want}")
+            if one_dp[k] is not None and Decimal(str(a[c[col]])) != one_dp[k]:
+                errs.append(f"headline {col} {a[c[col]]} != recomputed {one_dp[k]}")
 
     # --- counties: every fips referenced anywhere is named
     counties = json.loads(raw["counties.json"])["counties"]

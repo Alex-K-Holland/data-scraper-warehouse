@@ -11,7 +11,6 @@ function manifest(run_id: string, schema_version = 1) {
     run_id,
     generated_at: "2026-12-01T12:40:17Z",
     data_as_of: { last_successful_transform: null, datasets: [] },
-    files: [],
   };
 }
 
@@ -38,6 +37,20 @@ describe("data client", () => {
     const c = createDataClient({ fetchImpl: f.fetchImpl });
     expect((await c.headline()) as unknown).toEqual({ schema_version: 1, rows: [] });
     expect(f.calls).toEqual(["/data/manifest.json", `/data/${RUN1}/headline.json`]);
+  });
+
+  it("accepts a legacy manifest that still lists files", async () => {
+    const f = fakeFetch({ "/data/manifest.json": { ...manifest(RUN1), files: [] } });
+    const c = createDataClient({ fetchImpl: f.fetchImpl });
+    expect((await c.manifest()).run_id).toBe(RUN1);
+  });
+
+  it("reads the full run manifest from the run", async () => {
+    const full = { ...manifest(RUN1), files: [{ path: "headline.json", bytes: 1, sha256: "0".repeat(64), rows: 0 }] };
+    const f = fakeFetch({ "/data/manifest.json": manifest(RUN1), [`/data/${RUN1}/manifest.json`]: full });
+    const c = createDataClient({ fetchImpl: f.fetchImpl });
+    expect((await c.runManifest()).files).toHaveLength(1);
+    expect(f.calls).toEqual(["/data/manifest.json", `/data/${RUN1}/manifest.json`]);
   });
 
   it("caches the manifest and each run file (one request each)", async () => {

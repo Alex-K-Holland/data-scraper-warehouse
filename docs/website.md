@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-01):** M0 and M1 merged; `https://floods.alexkholland.dev` serves a placeholder page through CloudFront. M2 (export) built and run once by hand: `data/` holds run `20261201T124017Z-local` (PR open). M3 (app) on a stacked branch.
+**Status (2026-12-01):** M0–M3 merged (M2 #6, M3 #7); `https://floods.alexkholland.dev` still serves the placeholder page (the app is not deployed yet). `data/` holds run `20261201T124017Z-local` (one manual export). In progress: export hardening (headline tolerance vs the last published export, slim public manifest) and enabling the nightly export on CT 220.
 
 ## Architecture (planned)
 ```
@@ -40,8 +40,10 @@ immutable run, then the manifest:
 
 ```
 data/
-  manifest.json                 Cache-Control: public, max-age=60        (written last)
+  manifest.json                 Cache-Control: public, max-age=60        (written last; slim)
   <run_id>/                     Cache-Control: public, max-age=31536000, immutable
+    manifest.json               full manifest: public fields + file list with bytes/sha256/rows
+    public-manifest.json        copy of the slim public manifest (rollback source)
     headline.json               mv_outside_state_period, all rows incl. ALL rollups
     counties.json               fips5 -> [county_name, state_code]
     county_year/index.json      years (+ is_reliable_period, rows) and per-metric min/max
@@ -59,9 +61,13 @@ if they are stale):
 - **Money:** nominal US dollars, rounded half-up to whole dollars. **Shares:** exactly as the MVs
   publish them (percent, 1 dp), so the site shows the headline's numbers; `null` when the
   denominator is 0. **Dates:** `YYYY-MM-DD`; timestamps ISO 8601 UTC (`Z`).
-- `manifest.json`: `schema_version`, `run_id`, `generated_at`, `data_as_of` (from
-  `v_data_freshness`: last successful transform + per dataset FEMA `lastRefresh`, last ingest,
-  record counts) and `files` (path relative to `data/<run_id>/`, bytes, sha256, rows).
+- `data/manifest.json` (schema `manifest`, the one file every visit fetches first) is slim:
+  `schema_version`, `run_id`, `generated_at`, `data_as_of` (from `v_data_freshness`: last
+  successful transform + per dataset FEMA `lastRefresh`, last ingest, record counts).
+  `data/<run_id>/manifest.json` (schema `run_manifest`) adds `files` (path relative to
+  `data/<run_id>/`, bytes, sha256, rows; the two manifests themselves are not listed).
+  `schema_version` stays 1: the run files are unchanged and the client never read `files`
+  (the first run's fat public manifest is still valid for the client).
 - The client reads `/data/manifest.json`, then `/data/<run_id>/<path>`; run files never change, so
   they are cached per run.
 - `run_id` = `YYYYMMDDTHHMMSSZ-e<meta.etl_runs run_id>` when the run is logged, `-local` when it
@@ -74,11 +80,25 @@ if they are stale):
    per declaration and overall, and = `disasters/index.json` claims; events = the MV; headline
    rows = the MV, state rows sum to ALL/ALL, published 1-dp shares = shares recomputed from the
    file; every fips is in `counties.json`. Dollar sums may differ by ≤ $0.50 per row (rounding).
-3. Headline ALL/ALL = the **pinned figures** in `src/dw_etl/export/expected.json` (2,318,304
-   claims; upper 23.86% / lower 20.72% of claims; 7.78% / 6.81% of dollars, recomputed to 2 dp).
-   A FEMA reload that moves them stops the export until someone reviews the new numbers and
-   updates the file (or points `DW_EXPORT_EXPECTED` at a reviewed copy). Deliberate: nothing
-   changes the public headline without a human looking at it.
+3. **Headline tolerance vs the last published export** (`src/dw_etl/export/tolerance.py`, all
+   thresholds in one `Tolerance` block). The national rows (`state = 'ALL'`) of the new
+   `headline.json` are compared with the `headline.json` of the run the live manifest points to
+   (read through CloudFront on CT 220). Shares are recomputed to 2 dp from the file's counts and
+   dollars:
+
+   | row | each of the 4 shares (upper/lower × claims/dollars) | claims |
+   |---|---|---|
+   | ALL/ALL | ±0.5 pt | may not fall by more than 1% |
+   | closed periods 1986-89, 1990s, 2000s, 2010s | ±0.5 pt | – |
+   | open period 2020-26 | ±2.0 pt (a large declared event can move it legitimately) | – |
+
+   A period row present in only one of the two exports also counts as a change. Outside
+   tolerance: no files, no manifest, exit code **3**, and `meta.etl_runs` `failed` with the
+   diff in `error` and `params.headline_diff`. After review, re-run with
+   `--accept-headline-change` (it publishes and logs `params.headline_change_accepted`). An
+   **empty destination** (no manifest) passes with a warning; a manifest whose headline can't be
+   read (404, network, no GetObject and no public URL) **fails closed** the same way. A
+   `--dry-run` runs the comparison too. State rows are not compared (too noisy).
 
 **Run:**
 ```bash
@@ -89,7 +109,7 @@ AWS_PROFILE=alex dw-etl export --dest s3://floods-site-<account_id>/data
 ```
 - `--force` exports even if the destination already holds the latest transform (otherwise the
   run is `skipped`: the current manifest's `data_as_of.last_successful_transform` equals
-  `v_data_freshness`'s). `--keep N` (default 3). `--expected PATH`.
+  `v_data_freshness`'s). `--keep N` (default 3). `--accept-headline-change` (see check 3).
 - Reader: `DW_EXPORT_DSN` (default `user=analyst_ro`, rest from `PG*`). Run logging:
   `meta.etl_runs` with `source = 'export'` on the `PG*` connection (`etl_writer` on CT 220); it
   degrades to a warning when it can't write (as `analyst_ro`, which has no access to `meta`). No
@@ -97,7 +117,9 @@ AWS_PROFILE=alex dw-etl export --dest s3://floods-site-<account_id>/data
   `rows_loaded` stays NULL and the transform's change check ignores `export` rows.
 - **Nightly (CT 220):** `dw-etl-daily.sh` runs `dw-etl export --nightly` after the transform. It
   does nothing unless `DW_EXPORT_ENABLED=true`, and is `skipped` unless a new transform
-  succeeded since the last export (so a failed export catches up the next night). Needs, in
+  succeeded since the last export (so a failed export catches up the next night). A headline
+  outside tolerance fails every night (exit 3) until someone runs `dw-etl export
+  --accept-headline-change` by hand after reviewing the diff in `meta.etl_runs`. Needs, in
   `/etc/dw-etl.env` (root:etl 0640): `DW_EXPORT_DEST`, `DW_EXPORT_PUBLIC_MANIFEST_URL` (the
   exporter has no `GetObject`, so it reads the live manifest through CloudFront), the exporter's
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `AWS_REGION=us-east-2`; plus a `pg_hba` line for
@@ -110,15 +132,16 @@ deleted. Only names matching the run_id pattern are touched; other keys under `d
 alone. The S3 destination refuses any prefix outside `data/`.
 
 **Rollback:** point the manifest back at an earlier run that still exists (`aws s3 ls
-s3://floods-site-<account_id>/data/`). Each run carries a copy of its own manifest
-(`data/<run_id>/manifest.json`, not listed in `files`), so it is one server-side copy with the
-manifest headers:
+s3://floods-site-<account_id>/data/`). Each run carries a copy of its slim public manifest
+(`data/<run_id>/public-manifest.json`), so it is one server-side copy with the manifest headers:
 ```bash
-aws s3 cp s3://floods-site-<account_id>/data/<old_run_id>/manifest.json \
+aws s3 cp s3://floods-site-<account_id>/data/<old_run_id>/public-manifest.json \
   s3://floods-site-<account_id>/data/manifest.json --profile alex \
   --metadata-directive REPLACE --content-type application/json --cache-control "public, max-age=60"
 ```
-(The first run, `20261201T124017Z-local`, predates the copy; it is the only run so far.)
+(The first run, `20261201T124017Z-local`, predates both copies.) The next export compares its
+headline with the rolled-back run's, so a rollback across a real data change needs
+`--accept-headline-change` on the next export.
 Viewers switch within 60 s. **Set `DW_EXPORT_ENABLED=false` first**, or the next nightly export
 writes a new manifest. Prune keeps whatever the manifest points to.
 
@@ -135,6 +158,7 @@ Vite 8 + React 19 + TypeScript 6.0 (typescript-eslint supports < 6.1) + React Ro
 Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md).
 - **Data client:** `/data/manifest.json`, then `/data/<run_id>/<path>`, each file fetched once
   per run; on a 404 the manifest is re-read once (the run was pruned while a tab stayed open).
+  `runManifest()` reads the run's full manifest (file list, checksums) when needed.
 - **Pages:** Home (lead sentence with the lower–upper range for claims and dollars since 1986;
   period range chart with its data table; state table sortable, small cells greyed, period
   selector; "how to read this"), Methodology (from the vault note), placeholders for Map,
