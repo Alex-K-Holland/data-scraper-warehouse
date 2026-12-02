@@ -3,15 +3,16 @@ import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { data } from "../data/client";
 import { useData } from "../data/useData";
 import { formatDate } from "../lib/format";
-import { GITHUB_URL, SITE_TITLE } from "../lib/site";
+import { AUTHOR, GITHUB_URL, SHOW_M4_PAGES, SITE_TITLE } from "../lib/site";
 
+// M4 pages keep their routes (main.tsx) but are linked only when SHOW_M4_PAGES is true.
 const NAV = [
   { to: "/", label: "Home", end: true },
-  { to: "/map", label: "Map" },
-  { to: "/disasters", label: "Disasters" },
-  { to: "/undeclared-floods", label: "Undeclared floods" },
+  { to: "/map", label: "Map", m4: true },
+  { to: "/disasters", label: "Disasters", m4: true },
+  { to: "/undeclared-floods", label: "Undeclared floods", m4: true },
   { to: "/methodology", label: "Methodology" },
-];
+].filter((n) => SHOW_M4_PAGES || !n.m4);
 
 function DataAsOf() {
   const m = useData("manifest", () => data.manifest());
@@ -79,10 +80,12 @@ export function Layout() {
             product uses FEMA's OpenFEMA API but is not endorsed by FEMA.
           </p>
           <p>
-            {GITHUB_URL ? (
-              <a href={GITHUB_URL}>Source code on GitHub</a>
-            ) : (
-              <span>Source code on GitHub (link to follow)</span>
+            By {AUTHOR}
+            {GITHUB_URL && (
+              <>
+                {" · "}
+                <a href={GITHUB_URL}>Source code on GitHub</a>
+              </>
             )}
           </p>
         </div>

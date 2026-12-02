@@ -146,8 +146,13 @@ export function Methodology() {
       <p>
         In FEMA's early records, the incident start date of a flood declaration is often the date
         of the declaration itself, with a zero-day incident period that cannot contain the flood.
-        This is the case for 86–100% of flood declarations through 1982, 26–45% in 1983–85, and
-        none from 1986. Headline figures therefore use losses from 1986 on. The 412,760 earlier
+        This is the case for 86–100% of flood declarations through 1982 and 26–45% in 1983–85.
+        From 1986 the pattern disappears: none of the flood declarations of 1986–91 has it. Later
+        years show only occasional same-day declarations (at most 11% in any year, 2.5% of flood
+        declarations since 1986), almost all for hurricanes and typhoons declared as the storm
+        arrived, with incident periods that run on for days. These are genuine same-day
+        declarations, not the early recording practice. Headline figures therefore use losses
+        from 1986 on. The 412,760 earlier
         claims (about $2.2 billion) are excluded from the headline and disclosed here; the
         county, year and event data keep every year and flag years before 1986 as less
         reliable.

@@ -329,9 +329,25 @@ thead button:hover {
 }
 .controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.5rem 1.5rem;
   margin: 0.5rem 0;
+}
+.controls .check {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+/* State table: four columns that fit a 375 px screen without scrolling. Headers wrap; the
+   ranges never break inside. */
+table.ranges thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+table.ranges td.num,
+.nowrap {
+  white-space: nowrap;
 }
 select {
   font: inherit;
@@ -366,6 +382,13 @@ select {
   th,
   td {
     padding: 0.35rem 0.4rem;
+  }
+  table.ranges {
+    font-size: 0.8rem;
+  }
+  table.ranges th,
+  table.ranges td {
+    padding: 0.3rem 0.25rem;
   }
   .chart {
     padding: 0.5rem;

@@ -1,7 +1,8 @@
 # web/ — public website (React SPA)
 
 **Status: M3 skeleton (2026-12-01).** Vite + React + TypeScript + React Router; home page with
-the headline, methodology page, placeholders for Map, Disasters and Undeclared floods.
+the headline, methodology page, placeholders for Map, Disasters and Undeclared floods (routes
+only; linked from the nav when `SHOW_M4_PAGES` in `src/lib/site.ts` is true, for M4).
 Not deployed yet. Design: [`docs/website.md`](../docs/website.md).
 
 A static single-page app that reads the published export of the warehouse's `mart` views

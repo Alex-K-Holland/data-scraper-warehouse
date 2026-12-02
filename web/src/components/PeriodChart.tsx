@@ -84,7 +84,7 @@ export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: s
     const plot = Plot.plot({
       width,
       height: labels.length * 52 + 48,
-      marginLeft: 64,
+      marginLeft: 72,
       marginRight: 64,
       marginBottom: 40,
       style: { fontSize: "12px", background: "transparent", color: ink2 },
@@ -98,7 +98,13 @@ export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: s
         labelAnchor: "left",
         tickFormat: (d: number) => `${d}%`,
       },
-      y: { domain: labels, label: null, tickSize: 0 },
+      // "2020–26 (to date)" on two lines so it fits the left margin on narrow screens.
+      y: {
+        domain: labels,
+        label: null,
+        tickSize: 0,
+        tickFormat: (l: string) => l.replace(" (", "\n("),
+      },
       marks: [
         ...perMeasure("Claims"),
         ...perMeasure("Dollars"),
