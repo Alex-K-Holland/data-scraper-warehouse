@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-01):** M0–M3 merged (M2 #6, M3 #7), export hardening merged (#8). The nightly export runs on CT 220 (`DW_EXPORT_ENABLED=true`); the live run is `20261202T012427Z-e39`. `https://floods.alexkholland.dev` still serves the placeholder page: the app is not deployed yet (pre-launch fixes in progress).
+**Status (2026-12-02):** M0–M3 merged (M2 #6, M3 #7), export hardening merged (#8), pre-launch fixes merged (#9); M4 (map, disasters, undeclared floods) in review on `phase3/m4-explore`. The nightly export runs on CT 220 (`DW_EXPORT_ENABLED=true`); the live run is `20261202T012427Z-e39`. `https://floods.alexkholland.dev` still serves the placeholder page: the app is not deployed yet.
 
 ## Architecture (planned)
 ```
@@ -48,6 +48,13 @@ data/
     counties.json               fips5 -> [county_name, state_code]
     county_year/index.json      years (+ is_reliable_period, rows) and per-metric min/max
     county_year/<year>.json     mv_county_year_flood for one loss year
+    county_period/index.json    periods (+ first/last year, is_open, rows) and per-metric min/max
+    county_period/<period>.json mv_county_year_flood summed over a period's loss years: periods
+                                all_1986_plus, 1986-89, 1990s, 2000s, 2010s, 2020-26 (open-ended
+                                like the headline's); same columns as county_year; gap = any year
+    declaration_lag.json        days from incident begin to declaration, flood-relevant DRs with
+                                incidents in the five complete loss years before the latest:
+                                count, median, p90 (percentile_cont, whole days)
     disasters/index.json        v_disaster_claims, flood-relevant only (+ relevance reason)
     disasters/<number>.json     mv_disaster_county_claims, only declarations with claims
     events.json                 mv_undeclared_flood_events, all statuses + default_filter
@@ -76,7 +83,9 @@ if they are stale):
 **Checks before anything is written** (any failure aborts; no files, no manifest):
 1. Every file validates against its schema.
 2. Reconciliation on the serialized bytes against independent SQL aggregates: county_year rows and
-   sums per year and overall = `mv_county_year_flood`; disaster files = `mv_disaster_county_claims`
+   sums per year and overall = `mv_county_year_flood`; county_period rows, sums and gap counts per
+   period = the MV summed over the period's years (SQL); `declaration_lag.json` = the same
+   percentiles from SQL (`percentile_cont`); disaster files = `mv_disaster_county_claims`
    per declaration and overall, and = `disasters/index.json` claims; events = the MV; headline
    rows = the MV, state rows sum to ALL/ALL, published 1-dp shares = shares recomputed from the
    file; every fips is in `counties.json`. Dollar sums may differ by ≤ $0.50 per row (rounding).
@@ -161,9 +170,8 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
   `runManifest()` reads the run's full manifest (file list, checksums) when needed.
 - **Pages:** Home (lead sentence with the lower–upper range for claims and dollars since 1986;
   period range chart with its data table; state table sortable, small cells greyed, period
-  selector; "how to read this"), Methodology (from the vault note), placeholders for Map,
-  Disasters, Undeclared floods (routes only; not in the nav until M4: `SHOW_M4_PAGES` in
-  `web/src/lib/site.ts`); 404 page. Footer: data date from the manifest, FEMA attribution
+  selector; "how to read this"), Methodology (from the vault note), the M4 pages (below; nav
+  links behind `SHOW_M4_PAGES` in `web/src/lib/site.ts`, now true); 404 page. Footer: data date from the manifest, FEMA attribution
   and disclaimer, byline. The GitHub link appears once `GITHUB_URL` is set (M5).
 - **Build (2026-12-01):** main chunk 346 KB (109 KB gzipped), chart chunk (Plot + d3, lazy)
   277 KB (93 KB gzipped), CSS 5 KB.
@@ -179,6 +187,65 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
   `index.html` `max-age=60` uploaded last, never touches `data/`, `--dry-run`. Rollback:
   re-upload the saved previous `index.html`.
 
+## M4: map, disasters, undeclared floods (`web/`)
+Built on the **existing export contract** (schema_version 1, no exporter change, no re-export
+needed): `county_year/index.json` + `<year>.json`, `county_period/index.json` + `<period>.json`,
+`declaration_lag.json`, `counties.json`, `disasters/index.json` +
+`<number>.json`, `events.json`. Details and the map internals: [`web/README.md`](../web/README.md) → Maps.
+- **`/map`:** county choropleth (canvas, d3-geo `geoAlbersUsa`, us-atlas 2017 counties bundled
+  as a hashed asset). Metrics (`metric=`): **share outside, lower bound** (`lower`, default)
+  and upper bound (`upper`) on a fixed 0–100% scale (one-hue blue, 6 bins); total claims
+  (`claims`) and dollars outside, lower bound (`dollars`), on log-decade scales fixed from the
+  index. **View** (`view=`): **Period** (default; `period=`, default `all_1986_plus`, labelled
+  with its actual years, e.g. "1986–2026, all years (2026 to date)"; the headline's periods as
+  options; count scales fixed over all periods) or **Single year** (`view=year&year=`): slider
+  1978 → latest with play/pause, default the latest complete year. A link with `year=` and no
+  `view=` opens the year view (links from before the period view); without period files (an
+  export older than 2026-12-02) the map offers the year view only. The latest year has a note on
+  why it reads high (see below); the open period 2020-26 a matching note (its shares with and
+  without the latest year, the declaration lag from `declaration_lag.json`), all years a
+  one-line note; years before 1986 dashed on the
+  scale and badged "less reliable"; county-years with < 10 claims grey (no share); designation-
+  gap county-years hatched. Tooltip on hover and keyboard focus; selected-county panel; "Top 20
+  counties" for the active metric (shares: only county-years with ≥ 25 claims, said on the page);
+  territories (not in the projection) in a table.
+  Adjacent years prefetched. Deep links `/map?view=period&period=2020-26&metric=lower`,
+  `/map?view=year&year=2017&metric=lower&county=48201`.
+- **Provisional note:** one line in the home page's "How to read this" and Methodology §10
+  ("The latest years are provisional"): median / p90 declaration lag and "roughly the last N
+  months" (N = p90 in months) from `declaration_lag.json`, so they follow the data.
+- **`/disasters`:** the flood-relevant declarations with matched claims (1,687 of 2,740),
+  searchable (number, title, state), filterable by state, type and declaration year, sortable
+  by claims, $, date and number; shows the relevance reason. 50 rows, then "show more".
+- **`/disasters/:number`:** header (number, type, title, state, incident period, declared date,
+  relevance reason, link to fema.gov/disaster/<n>), totals, county map zoomed to the affected
+  state(s) shaded by matched claims, county table (links to the map at that year).
+- **`/undeclared-floods`:** explainer (event = ≥ 10 outside claims, one county, one day; why
+  designation-gap rows need caution, Orleans / DR-1049); default `outside_undeclared` and loss
+  year ≥ 1986, sorted by claims; toggles for "declared elsewhere in the state" and pre-1986;
+  state filter; nearest county flood declaration linked, with the gap in days and whether the
+  loss came before or after its incident period; flags.
+- **Bundle (2026-12-02):** main chunk 350 KB (110.6 KB gzipped; was 346 / 109), per-route chunks
+  5–11 KB, shared map code 10.5 KB, d3-geo 34 KB (12.5 KB gzipped, shared with Plot), Plot chunk
+  243 KB (81 KB gzipped), county geometry 842 KB (260 KB gzipped, map pages only).
+- **Checks:** `npm run csp-check` clean on every route (incl. map hover): **no CSP change**.
+  `npm run a11y`: 0 axe violations on 13 routes × light/dark × 375/1280 px, no page overflow,
+  keyboard drive of map and slider OK.
+
+**The open year (2026) reads high: checked 2026-12-02, no rule or data defect.** Nationally
+2026 is 57.3–62.1% outside (11,166 claims; 4,230 matched, 533 declared elsewhere in the state,
+6,403 undeclared), not 100%; single counties show 100% where only undeclared local floods
+occurred (e.g. the New Jersey shore on 2026-09-26: Ocean 300 claims that day, nearest county
+flood declaration 2021). Causes: (1) no large declared flood so far: low-claim years always read
+high (2025 46.0–48.1% of 13,152; 2023 34.8%; 2014 69.0%; vs 2017 8.5% and 2024 8.9%);
+(2) declaration lag: flood DRs come a median 62 days (p90 115) after the incident begins, and
+half of 2026's outside claims (3,400 of 6,936) are from the last three months of data; (3) claims
+reporting lag. 52 flood-relevant declarations with 2026 incidents exist, 50 with county
+designations; the 6 without an end date don't affect matching yet (begin + 30 days is after the
+data). The 2020-26 headline includes it: lower/upper 20.71 / 22.99% of claims (2020–24 alone:
+17.89 / 20.08%; 2020–25: 19.23 / 21.41%), dollars 7.52 / 8.25% — the "(to date)" label covers it,
+and later declarations would lower it within the ±2.0 pt open-period tolerance.
+
 ## Milestones
 | | Scope |
 |---|---|
@@ -186,7 +253,7 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
 | M1 | Terraform infra: S3, CloudFront, ACM, DNS |
 | M2 | Export step: mart → static files → S3 |
 | M3 | React skeleton + headline + methodology page |
-| M4 | Map, state/county drill-down, events list |
+| M4 | Map, state/county drill-down, events list (PR `phase3/m4-explore`) |
 | M5 | Polish + public repo |
 
 ## Open decisions

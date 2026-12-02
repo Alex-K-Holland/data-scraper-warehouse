@@ -2,7 +2,7 @@ import * as Plot from "@observablehq/plot";
 import { useEffect, useRef, useState } from "react";
 import { formatPct, formatPctRange, formatPeriod } from "../lib/format";
 import type { Measure, PeriodRange } from "../lib/headline";
-import { stripPlotStyles } from "../lib/plot";
+import { stripPlotStyles, tidyPlotAria } from "../lib/plot";
 
 /**
  * Lower–upper bound ranges per period: one row per period, claims above dollars. Hollow dot =
@@ -122,6 +122,7 @@ export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: s
       ],
     });
     stripPlotStyles(plot);
+    tidyPlotAria(plot);
     plot.setAttribute("focusable", "false");
     host.replaceChildren(plot);
     return () => plot.remove();

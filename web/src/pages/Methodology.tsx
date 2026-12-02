@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+import { LagBasis, LagSentence } from "../components/DeclarationLag";
 import { useTitle } from "../lib/site";
 
 // Drafted from the project's methodology notes (2026-11-30 snapshot). Figures quoted here are
@@ -194,8 +196,24 @@ export function Methodology() {
         <li>Where a cell has no outside claims, the outside share is shown as 0%.</li>
         <li>
           “Undeclared flood events” are groups of at least ten outside claims in one county on one
-          day. By default the list shows undeclared events from 1986 on; events in a designation
-          gap are flagged.
+          day. By default the <Link to="/undeclared-floods">list</Link> shows undeclared events
+          from 1986 on; events in a designation gap are flagged.
+        </li>
+        <li>
+          The <Link to="/map">map</Link> shows by default all loss years since 1986 together (or
+          one of the headline's periods, or a single year), as the share of each county's claims
+          outside a declared flood disaster (lower bound; the upper bound is an option) on a fixed
+          0–100% scale; claim and dollar counts are options with their own fixed scales. County-years
+          with fewer than ten claims are greyed and get no share, county-years in a designation
+          gap are hatched, and years before 1986 are marked as less reliable. The latest year is
+          incomplete and reads high until declarations and claims catch up (see{" "}
+          <a href="#provisional">below</a>). Puerto Rico and the
+          other territories are not on the map and are listed in a table below it.
+        </li>
+        <li>
+          The <Link to="/disasters">declarations list</Link> shows flood-related declarations
+          with at least one matched claim, and why each counts as a flood disaster (its incident
+          type, or a flood hazard named in its title).
         </li>
         <li>The data date in the footer is the last time the warehouse processed FEMA's data.</li>
       </ul>
@@ -211,6 +229,15 @@ export function Methodology() {
         <li>Dollars are nominal and gross.</li>
         <li>Claims without a county cannot be placed.</li>
       </ul>
+      <h3 id="provisional">The latest years are provisional</h3>
+      <p>
+        <LagSentence subject="claims" /> Until a declaration arrives, such claims count as outside,
+        so the open period (2020–26, to date) and especially the latest year read high and may
+        fall as FEMA catches up; claims for recent floods also keep arriving for months. The
+        figures come from <LagBasis />. Declarations that later add counties keep the original
+        declaration date in FEMA's data, so how late counties are added cannot be measured; it adds
+        to the lag. The map notes the effect for the latest year and the open period.
+      </p>
     </article>
   );
 }

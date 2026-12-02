@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "declaration_lag.schema.json",
+  "title": "DeclarationLag",
+  "description": "Days from a flood's incident begin date to FEMA's major-disaster (DR) declaration, for flood-relevant DRs with incidents in the last five complete loss years: why the open period is provisional.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "declaration_type",
+    "first_incident_year",
+    "last_incident_year",
+    "declarations",
+    "median_days",
+    "p90_days"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "declaration_type": {
+      "const": "DR"
+    },
+    "first_incident_year": {
+      "type": "integer"
+    },
+    "last_incident_year": {
+      "type": "integer"
+    },
+    "declarations": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "flood-relevant DRs in the basis"
+    },
+    "median_days": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "median days, incident begin to declaration (whole days, half up)"
+    },
+    "p90_days": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "90th percentile (continuous), whole days, half up"
+    }
+  }
+}

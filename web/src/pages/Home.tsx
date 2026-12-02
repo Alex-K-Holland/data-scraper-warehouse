@@ -1,5 +1,6 @@
 import { Fragment, lazy, Suspense, useMemo } from "react";
 import { Link } from "react-router";
+import { LagSentence } from "../components/DeclarationLag";
 import { StateTable } from "../components/StateTable";
 import { useTitle } from "../lib/site";
 import { data } from "../data/client";
@@ -88,6 +89,10 @@ function HeadlineView({ h }: { h: Headline }) {
             <strong>Since 1986:</strong> FEMA's records before 1986 often give an incident start
             date that cannot contain the flood, so losses before 1986 are left out of these
             figures.
+          </li>
+          <li>
+            <strong>2020–26 is provisional (to date):</strong> <LagSentence subject="claims" />{" "}
+            Until then they count as outside, so the 2020–26 shares may still fall.
           </li>
           <li>
             <strong>Dollars</strong> are amounts paid (building, contents and Increased Cost of
