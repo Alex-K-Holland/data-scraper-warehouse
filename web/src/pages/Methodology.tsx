@@ -166,7 +166,7 @@ export function Methodology() {
         is flagged as having a <em>designation gap</em> when it has at least 1,000 claims and ten
         or more years since 1978 without any designation record; 169 such gaps in 155 counties
         are flagged. The main example is Orleans Parish, Louisiana, which has no designation
-        record from 1978 to September 1998: the May 1995 flood (DR-1049) designates the
+        record from 1978 to September 1998: the May 1995 flood (<span className="nowrap">DR-1049</span>) designates the
         neighbouring parishes but not Orleans, so 11,863 Orleans claims from that flood count as
         “outside, declared elsewhere in the state”.
       </p>

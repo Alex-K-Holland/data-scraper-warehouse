@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { CountyMap, type FillToken } from "../components/CountyMap";
 import { LagSentence } from "../components/DeclarationLag";
 import { MapLegend } from "../components/MapLegend";
+import { Tags } from "../components/Tags";
 import { data } from "../data/client";
 import type { Counties, CountyPeriod, CountyPeriodIndex, CountyYear, CountyYearIndex } from "../data/types";
 import { useData } from "../data/useData";
@@ -31,16 +32,17 @@ import {
   type CountyYearRec,
   type MetricKey,
   DEFAULT_PERIOD,
+  placeName,
+  placeNameShort,
   parsePeriod,
   parseView,
   periodLabel,
   totalsWithout,
   type PeriodInfo,
 } from "../lib/countyYear";
-import { formatCount, formatDate, formatPctRange, formatUSDCompact } from "../lib/format";
+import { formatCount, formatDate, formatPctRange, formatUSDCompact, formatYearRange } from "../lib/format";
 import { STATE_FIPS, loadGeo } from "../lib/geo";
 import { useTitle } from "../lib/site";
-import { stateName } from "../lib/states";
 
 const MAPPED_STATES = new Set(Object.values(STATE_FIPS));
 const PLAY_MS = 1200;
@@ -64,8 +66,7 @@ export function CountyDetails({
   const c = countyLabel(counties, fips);
   const head = (
     <p className="tip-title">
-      {c.name}
-      {c.state && `, ${stateName(c.state)}`} · {when}
+      {placeName(c)} · {when}
     </p>
   );
   if (!r || r.claims === 0) return <>{head}<p>No claims {noun === "year" ? "this year" : "in this period"}.</p></>;
@@ -147,8 +148,8 @@ function OpenPeriodNote({ period, rows, latest }: { period: PeriodInfo; rows: Co
   const t = yearTotals(rows);
   const w = totalsWithout(rows, lrows);
   const l = yearTotals(lrows);
-  const range = `${period.first_year}–${period.last_year}`;
-  const without = `${period.first_year}–${latest - 1}`;
+  const range = formatYearRange(period.first_year, period.last_year);
+  const without = formatYearRange(period.first_year, latest - 1);
   if (period.period === DEFAULT_PERIOD) {
     return (
       <p className="note">
@@ -232,7 +233,7 @@ function MapView({
   const period = pindex ? parsePeriod(params.get("period"), pindex.periods) : undefined;
   const isYear = view === "year" || !period;
   const year = parseYear(params.get("year"), years.min, years.max, years.dflt);
-  const when = isYear ? String(year) : `${period.first_year}–${period.last_year}`;
+  const when = isYear ? String(year) : formatYearRange(period.first_year, period.last_year);
   const noun = isYear ? "year" : "period";
   const metric: MetricKey = isMetric(params.get("metric")) ? (params.get("metric") as MetricKey) : DEFAULT_METRIC;
   const county = isFips(params.get("county")) ? params.get("county") : null;
@@ -298,14 +299,14 @@ function MapView({
     const c = countyLabel(counties, f);
     const r = byFips.get(f);
     const v = r ? `${meta.label}: ${formatMetric(metricValue(r, metric), metric)}; ${formatCount(r.claims)} claims` : "no claims";
-    return `${c.name}, ${stateName(c.state)}: ${v}${r?.in_designation_gap ? "; designation gap" : ""}.`;
+    return `${placeName(c)}: ${v}${r?.in_designation_gap ? "; designation gap" : ""}.`;
   }, [counties, byFips, meta, metric]);
   const tooltip = useCallback(
     (f: string) => <CountyDetails r={byFips.get(f)} fips={f} counties={counties} when={when} noun={noun} early={early} />,
     [byFips, counties, when, noun, early],
   );
 
-  const top = useMemo(() => topCounties(rows, metric, 20), [rows, metric]);
+  const top = useMemo(() => topCounties(rows, metric, 20, noun), [rows, metric, noun]);
   const offMap = useMemo(
     () =>
       rows
@@ -478,7 +479,11 @@ function MapView({
 
       {offMap.length > 0 && (
         <>
-          <h2 id={ids.terr}>Not on the map: territories, {when}</h2>
+          <h2 id={ids.terr}>Not on the map, {when}</h2>
+          <p className="note">
+            Territories, and areas with no boundary on the 2017 county map (such as former Alaska
+            census areas).
+          </p>
           <div className="table-scroll" role="region" aria-labelledby={ids.terr} tabIndex={0}>
             <table className="ranges">
               <thead>
@@ -496,7 +501,7 @@ function MapView({
                   return (
                     <tr key={r.fips5} className={r.claims < MIN_MAP_CLAIMS ? "small-cell" : undefined}>
                       <th scope="row">
-                        {c.name}, {stateName(c.state)}
+                        {placeName(c)}
                         {r.claims < MIN_MAP_CLAIMS && <span className="visually-hidden"> (fewer than {MIN_MAP_CLAIMS} claims)</span>}
                       </th>
                       <td className="num">{formatCount(r.claims)}</td>
@@ -518,8 +523,9 @@ function MapView({
       </h2>
       {share && (
         <p className="note">
-          Only counties with at least {MIN_SHARE_TOP_CLAIMS} claims in {when}: a share of a handful
-          of claims says little. Equal shares are ordered by the number of claims outside.
+          Only counties with at least {formatCount(MIN_SHARE_TOP_CLAIMS[noun])} claims{" "}
+          {isYear ? `in ${when}` : `over ${when}`}: a share of a handful of claims says little.
+          {!isYear && ` (${formatCount(MIN_SHARE_TOP_CLAIMS.year)} for a single year.)`} Equal shares are ordered by the number of claims outside.
         </p>
       )}
       {top.length === 0 ? (
@@ -550,9 +556,9 @@ function MapView({
                         aria-pressed={county === r.fips5}
                         onClick={() => update({ county: county === r.fips5 ? null : r.fips5 })}
                       >
-                        {c.name}, {c.state}
+                        {placeNameShort(c)}
                       </button>
-                      {r.in_designation_gap && <span className="flag"> gap</span>}
+                      {r.in_designation_gap && <Tags tags={["designation gap"]} />}
                       {r.claims < MIN_MAP_CLAIMS && <span className="visually-hidden"> (fewer than {MIN_MAP_CLAIMS} claims)</span>}
                     </th>
                     <td className="num">{formatMetric(metricValue(r, metric), metric)}</td>
@@ -572,7 +578,7 @@ function MapView({
       <p className="note">
         Lower bound: claims with no flood declaration active anywhere in the state. Upper bound:
         also claims in a county that was not designated while a flood declaration was active
-        elsewhere in the state. “gap”: the county was in a designation gap. Selecting a county
+        elsewhere in the state. “designation gap”: the county was in a designation gap{isYear ? "" : " in at least one year of the period"}. Selecting a county
         outlines it on the map and keeps its details open. Dollars are nominal.{" "}
         <Link to="/methodology">How the figures are made</Link>.
       </p>

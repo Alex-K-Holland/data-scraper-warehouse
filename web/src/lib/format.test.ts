@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { Headline } from "../data/types";
 import {
   formatCount,
+  formatCountRange,
+  formatRange,
+  formatUSDRange,
+  formatYearRange,
   formatDate,
   formatPct,
   formatPctRange,
@@ -139,5 +143,24 @@ describe("headline derivations", () => {
 
   it("throws without an ALL/ALL row", () => {
     expect(() => lead(recs.filter((r) => r.period !== "ALL"))).toThrow(/ALL\/ALL/);
+  });
+});
+
+describe("ranges collapse when both ends format identically (site-wide rule)", () => {
+  it("formatRange", () => {
+    expect(formatRange(1, 2, String)).toBe("1–2");
+    expect(formatRange(1.04, 1.01, (v) => v.toFixed(1))).toBe("1.0");
+  });
+  it("dollars, counts, percents, years", () => {
+    expect(formatUSDRange(1_234_000, 1_249_000)).toBe("$1.2 million");
+    expect(formatUSDRange(1_234_000, 3_400_000)).toBe("$1.2 million–$3.4 million");
+    expect(formatUSDRange(123_686, 123_686)).toBe("$123,686");
+    expect(formatCountRange(37, 37)).toBe("37");
+    expect(formatCountRange(37, 294)).toBe("37–294");
+    expect(formatPctRange(100, 100)).toBe("100.0%");
+    expect(formatPctRange(20.71, 20.74)).toBe("20.7%");
+    expect(formatPctRange(20.7, 23.0)).toBe("20.7–23.0%");
+    expect(formatYearRange(1986, 2026)).toBe("1986–2026");
+    expect(formatYearRange(2026, 2026)).toBe("2026");
   });
 });

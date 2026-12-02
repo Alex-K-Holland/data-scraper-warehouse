@@ -1,10 +1,10 @@
 import { useCallback, useId, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ShowMore, SortTh } from "../components/SortTh";
+import { EventCounty } from "../components/EventCounty";
 import { nextSort, type Dir } from "../lib/sort";
 import { data } from "../data/client";
 import { useData } from "../data/useData";
-import { countyLabel } from "../lib/countyYear";
 import { disasterRecords, type DisasterRec } from "../lib/disasters";
 import { eventRecords, filterEvents, formatGap, gapSide, sortEvents, type EventSort } from "../lib/events";
 import { formatCount, formatUSD, formatUSDCompact } from "../lib/format";
@@ -101,7 +101,7 @@ export function UndeclaredPage() {
             designation record at all for the county for ten years or more around the date, so the
             event may be a gap in FEMA's records rather than an undeclared flood. Orleans Parish,
             Louisiana, has no record from 1978 to September 1998: the May 1995 flood (
-            <Link to="/disasters/1049">DR-1049</Link>) designates the neighbouring parishes but not
+            <Link to="/disasters/1049" className="nowrap">DR-1049</Link>) designates the neighbouring parishes but not
             Orleans (<Link to="/methodology#gaps">designation gaps</Link>).
           </li>
         </ul>
@@ -144,19 +144,17 @@ export function UndeclaredPage() {
                 <SortTh k="paid" label="Paid" sort={sort} onSort={onSort} numeric />
                 <SortTh k="avg_paid" label="Average" sort={sort} onSort={onSort} numeric />
                 <th scope="col">Nearest flood declaration in the county</th>
-                <SortTh k="gap_days" label="Gap" sort={sort} onSort={onSort} numeric />
-                <th scope="col">Flags</th>
+                <SortTh k="gap_days" label="Days to nearest declaration" sort={sort} onSort={onSort} numeric />
+                {includeStateDeclared && <th scope="col">Declared elsewhere in the state</th>}
               </tr>
             </thead>
             <tbody>
               {rows.slice(0, shown).map((e) => {
-                const c = countyLabel(counties.value, e.fips5);
                 const near = e.nearest_disaster_number != null ? decl.get(e.nearest_disaster_number) : undefined;
-                const mapLink = `/map?${new URLSearchParams({ year: e.loss_date.slice(0, 4), county: e.fips5 })}`;
                 return (
                   <tr key={`${e.fips5}-${e.loss_date}`}>
                     <th scope="row">
-                      <Link to={mapLink}>{c.name}</Link>, {c.state}
+                      <EventCounty e={e} counties={counties.value} />
                     </th>
                     <td className="nowrap">{e.loss_date}</td>
                     <td className="num">{formatCount(e.claims)}</td>
@@ -165,7 +163,7 @@ export function UndeclaredPage() {
                     <td>
                       {e.nearest_disaster_number != null ? (
                         <>
-                          <Link to={`/disasters/${e.nearest_disaster_number}`}>
+                          <Link to={`/disasters/${e.nearest_disaster_number}`} className="nowrap">
                             {near?.declaration_string ?? `#${e.nearest_disaster_number}`}
                           </Link>{" "}
                           <span className="small-text">{e.nearest_title}</span>
@@ -175,16 +173,21 @@ export function UndeclaredPage() {
                       )}
                     </td>
                     <td className="num">{formatGap(e.gap_days, gapSide(e, near))}</td>
-                    <td className="small-text">
-                      {[
-                        e.in_designation_gap && "Designation gap",
-                        !e.is_reliable_period && "Before 1986",
-                        e.match_status === "outside_state_declared" &&
-                          `Declared elsewhere in the state${e.state_disaster_number != null ? ` (${decl.get(e.state_disaster_number)?.declaration_string ?? `#${e.state_disaster_number}`})` : ""}`,
-                      ]
-                        .filter(Boolean)
-                        .join("; ")}
-                    </td>
+                    {includeStateDeclared && (
+                      <td className="small-text">
+                        {e.match_status === "outside_state_declared" ? (
+                          e.state_disaster_number != null ? (
+                            <Link to={`/disasters/${e.state_disaster_number}`} className="nowrap">
+                              {decl.get(e.state_disaster_number)?.declaration_string ?? `#${e.state_disaster_number}`}
+                            </Link>
+                          ) : (
+                            "yes"
+                          )
+                        ) : (
+                          <span className="note">—</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -194,9 +197,11 @@ export function UndeclaredPage() {
       )}
       <ShowMore shown={Math.min(shown, rows.length)} total={rows.length} step={PAGE} onMore={() => setShown((s) => s + PAGE)} />
       <p className="note">
-        Gap: days between the date of loss and the incident period of the nearest flood
-        declaration that designates the county (before or after it). Dollars are nominal and
-        gross. County links open the map at that year.
+        Days to nearest declaration: days between the date of loss and the incident period of the
+        nearest flood declaration that designates the county, and whether the loss came before or
+        after it. “designation gap”: FEMA has no designation record for the county for ten years
+        or more around the date (treat with caution); “before 1986”: less reliable dates. Dollars
+        are nominal and gross. County links open the map at that year.
       </p>
     </>
   );

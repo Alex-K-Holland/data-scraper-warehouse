@@ -65,11 +65,14 @@ npm run dev
   region reads the focused county. Every map has a table with the same data.
 - **Metrics:** `lower` / `upper` = share of the county-year's claims outside (lower / upper bound),
   fixed 0–100% bins (0, <10, 10–25, 25–50, 50–75, 75–100%); county-years with < 10 claims are
-  grey and get no share; the Top-20 table for a share only ranks county-years with ≥ 25 claims.
+  grey and get no share; the Top-20 table for a share only ranks counties with ≥ 25 claims (single year) or
+  ≥ 100 claims (period view), stated on the page.
   `claims` (total) and `dollars` (outside, lower bound) keep log-decade bins from the index.
   The latest year and the open period (2020-26; all years in one line) carry notes on why they
   read high; the lag figures come from `declaration_lag.json` (`components/DeclarationLag.tsx`,
   also used on the home page and in Methodology §10).
+- **Ranges:** every lower–upper range goes through `formatRange` (`lib/format.ts`): one value
+  when both ends format identically ("$11.7 million", not "$11.7 million–$11.7 million").
 - **Deep links:** `/map?view=period&period=all_1986_plus|1986-89|1990s|2000s|2010s|2020-26`,
   `/map?view=year&year=2017`, plus `&metric=lower|upper|claims|dollars&county=48201`; the disasters
   and events filters and sorts are in the query string too.

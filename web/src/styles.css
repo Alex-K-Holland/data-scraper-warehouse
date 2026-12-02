@@ -702,3 +702,18 @@ input[type="search"] {
     overflow-wrap: anywhere;
   }
 }
+
+/* Small inline tag next to a name ("designation gap", "before 1986"). */
+.tag {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--text-secondary);
+  border-radius: 0.25rem;
+  font-size: 0.75em;
+  font-weight: normal;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}

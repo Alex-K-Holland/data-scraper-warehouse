@@ -32,6 +32,7 @@ const ROUTES = [
   "/disasters/4332",
   "/undeclared-floods",
   "/undeclared-floods?declared=1&early=1",
+  "/undeclared-floods?state=LA&early=1",
   "/no-such-page",
 ];
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, mobile: { width: 375, height: 812 } };

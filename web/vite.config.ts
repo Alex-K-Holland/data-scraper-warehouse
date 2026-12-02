@@ -58,5 +58,5 @@ export default defineConfig({
       "Referrer-Policy": "strict-origin-when-cross-origin",
     },
   },
-  test: { environment: "node", include: ["src/**/*.test.ts"] },
+  test: { environment: "node", include: ["src/**/*.test.{ts,tsx}"] },
 });

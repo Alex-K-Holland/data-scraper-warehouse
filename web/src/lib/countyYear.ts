@@ -1,7 +1,9 @@
 // County × year data for the map: metrics, the fixed color bins, rows for tables.
 import { records } from "../data/table";
 import type { Counties, CountyPeriod, CountyPeriodIndex, CountyYear } from "../data/types";
-import { formatCount, formatUSDCompact } from "./format";
+import { formatCount, formatUSDCompact, formatYearRange } from "./format";
+import { stateName } from "./states";
+export { formatCountRange, formatUSDRange } from "./format";
 
 export type MetricKey = "lower" | "upper" | "claims" | "dollars";
 export interface MetricDef {
@@ -23,8 +25,11 @@ export const isMetric = (v: string | null): v is MetricKey => METRICS.some((m) =
 export const metricDef = (m: MetricKey): MetricDef => METRICS.find((x) => x.key === m)!;
 export const isShare = (m: MetricKey) => metricDef(m).share;
 
-/** Top-20 table for a share metric: only county-years with at least this many claims. */
-export const MIN_SHARE_TOP_CLAIMS = 25;
+/**
+ * Top-20 table for a share metric: only counties with at least this many claims in the year
+ * (single-year view) or in the period (period view; periods are 4–41 years long).
+ */
+export const MIN_SHARE_TOP_CLAIMS = { year: 25, period: 100 } as const;
 
 /** County-years with fewer claims than this are greyed on the map. */
 export const MIN_MAP_CLAIMS = 10;
@@ -164,12 +169,12 @@ export function fillOf(r: CountyYearRec | undefined, m: MetricKey, b: Bins): Fil
 }
 
 /**
- * Top n county-years by the metric, zeros dropped. For share metrics only county-years with at
- * least MIN_SHARE_TOP_CLAIMS claims (a share of 3 claims says little). Ties: more outside
+ * Top n counties by the metric, zeros dropped. For share metrics only counties with at least
+ * MIN_SHARE_TOP_CLAIMS[view] claims (a share of 3 claims says little). Ties: more outside
  * claims (upper), then more claims, then fips.
  */
-export function topCounties(rows: CountyYearRec[], m: MetricKey, n = 20): CountyYearRec[] {
-  const min = isShare(m) ? MIN_SHARE_TOP_CLAIMS : 0;
+export function topCounties(rows: CountyYearRec[], m: MetricKey, n = 20, view: "year" | "period" = "year"): CountyYearRec[] {
+  const min = isShare(m) ? MIN_SHARE_TOP_CLAIMS[view] : 0;
   const out = (r: CountyYearRec) => r.outside_state_declared + r.outside_undeclared;
   return rows
     .filter((r) => r.claims >= min && metricValue(r, m) > 0)
@@ -216,14 +221,18 @@ export function countyLabel(c: Counties, fips: string): { name: string; state: s
   return v ? { name: cleanCountyName(v[0]), state: v[1] } : { name: `County ${fips}`, state: "" };
 }
 
-/** "$1.2 million–$3.4 million", or one value when both ends are equal. */
-export function formatUSDRange(lo: number, hi: number): string {
-  return lo === hi ? formatUSDCompact(lo) : `${formatUSDCompact(lo)}–${formatUSDCompact(hi)}`;
+/**
+ * "Orleans Parish, Louisiana", but "Guam" (not "Guam, Guam") when the area is named like its
+ * state or territory.
+ */
+export function placeName(c: { name: string; state: string }): string {
+  const s = c.state ? stateName(c.state) : "";
+  return !s || s === c.name ? c.name : `${c.name}, ${s}`;
 }
 
-/** Count range "37–294", or one value when equal. */
-export function formatCountRange(lo: number, hi: number): string {
-  return lo === hi ? formatCount(lo) : `${formatCount(lo)}–${formatCount(hi)}`;
+/** The same with the state's postal code ("Orleans Parish, LA"; "Guam"). */
+export function placeNameShort(c: { name: string; state: string }): string {
+  return !c.state || stateName(c.state) === c.name ? c.name : `${c.name}, ${c.state}`;
 }
 
 /**
@@ -268,7 +277,7 @@ export function parsePeriod(v: string | null, periods: PeriodInfo[]): PeriodInfo
 
 /** "1986–2026, all years (2026 to date)", "1990–1999", "2020–2026 (2026 to date)". */
 export function periodLabel(p: PeriodInfo): string {
-  const range = `${p.first_year}–${p.last_year}`;
+  const range = formatYearRange(p.first_year, p.last_year);
   const open = p.is_open ? ` (${p.last_year} to date)` : "";
   return p.period === "all_1986_plus" ? `${range}, all years${open}` : `${range}${open}`;
 }

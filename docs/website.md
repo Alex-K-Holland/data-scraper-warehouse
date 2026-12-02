@@ -207,8 +207,10 @@ needed): `county_year/index.json` + `<year>.json`, `county_period/index.json` + 
   one-line note; years before 1986 dashed on the
   scale and badged "less reliable"; county-years with < 10 claims grey (no share); designation-
   gap county-years hatched. Tooltip on hover and keyboard focus; selected-county panel; "Top 20
-  counties" for the active metric (shares: only county-years with ≥ 25 claims, said on the page);
-  territories (not in the projection) in a table.
+  counties" for the active metric (shares: only counties with ≥ 25 claims in the year, or ≥ 100
+  in the period view, said on the page; "designation gap" tag); "Not on the map": territories
+  and areas without a 2017 county boundary (e.g. former Alaska census areas) in a table, named
+  once when the area is named like its territory ("Guam").
   Adjacent years prefetched. Deep links `/map?view=period&period=2020-26&metric=lower`,
   `/map?view=year&year=2017&metric=lower&county=48201`.
 - **Provisional note:** one line in the home page's "How to read this" and Methodology §10
@@ -223,13 +225,15 @@ needed): `county_year/index.json` + `<year>.json`, `county_period/index.json` + 
 - **`/undeclared-floods`:** explainer (event = ≥ 10 outside claims, one county, one day; why
   designation-gap rows need caution, Orleans / DR-1049); default `outside_undeclared` and loss
   year ≥ 1986, sorted by claims; toggles for "declared elsewhere in the state" and pre-1986;
-  state filter; nearest county flood declaration linked, with the gap in days and whether the
-  loss came before or after its incident period; flags.
+  state filter; nearest county flood declaration linked, with "Days to nearest declaration"
+  and whether the loss came before or after its incident period; "designation gap" and
+  "before 1986" tags next to the county; a "Declared elsewhere in the state" column (linked
+  declaration) only when that toggle is on. Declaration codes never wrap (`nowrap`).
 - **Bundle (2026-12-02):** main chunk 350 KB (110.6 KB gzipped; was 346 / 109), per-route chunks
   5–11 KB, shared map code 10.5 KB, d3-geo 34 KB (12.5 KB gzipped, shared with Plot), Plot chunk
   243 KB (81 KB gzipped), county geometry 842 KB (260 KB gzipped, map pages only).
 - **Checks:** `npm run csp-check` clean on every route (incl. map hover): **no CSP change**.
-  `npm run a11y`: 0 axe violations on 13 routes × light/dark × 375/1280 px, no page overflow,
+  `npm run a11y`: 0 axe violations on 14 routes × light/dark × 375/1280 px, no page overflow,
   keyboard drive of map and slider OK.
 
 **The open year (2026) reads high: checked 2026-12-02, no rule or data defect.** Nationally
