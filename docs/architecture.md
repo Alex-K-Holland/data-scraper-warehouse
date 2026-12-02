@@ -180,7 +180,7 @@ Source details: [[scraping-targets]]. Package `src/dw_etl/`, deployed to `/opt/e
 - **Early incident dates are unreliable:** for flood-relevant DR/EM declared through 1982, 86–100% record `incident_begin_date` = `declaration_date` with a zero-day window, which cannot contain the flood. The share falls to 26–45% in 1983–85 and is 0% from 1986 (`analytics/diagnostics/08_incident_date_reliability.sql`). Claim match rates for loss years before ~1986 reflect this, not an absence of declarations. Nothing in the pipeline adjusts for it.
 - **Unknown incident type = transform failure:** `02_dim_disaster` raises (`incident type(s) not in core.ref_incident_type: …`) if staging holds a type missing from `ref_incident_type`. The file rolls back and 03/04 do not run, so the run is `failed` and nothing downstream refreshes until a migration adds the type (`is_flood_relevant` true/false). After any `ref_incident_type` change, run `dw-etl transform --force`: a migration alone does not change staging, so the nightly transform would skip.
 
-**Scheduling (CT 220):** `dw-etl-daily.timer` at 03:30 container time (UTC) runs `infra/bin/dw-etl-daily.sh`, which calls each step through `dw-etl`. Units are in `infra/systemd/`; non-secret env is `/etc/dw-etl.env` (see `dw-etl.env.example`).
+**Scheduling (CT 220):** `dw-etl-daily.timer` at 03:30 container time (UTC) runs `infra/bin/dw-etl-daily.sh`, which calls each step through `dw-etl` (failure alerting: see Alerting). Units are in `infra/systemd/`; non-secret env is `/etc/dw-etl.env` (see `dw-etl.env.example`).
 
 **Manual runs (CT 220):** use `dw-etl <args>` (`/usr/local/bin/dw-etl`, source `infra/bin/dw-etl`), e.g. `dw-etl transform --force`. Run as root it re-executes as `etl`; it then loads `/etc/dw-etl.env` (the units' `EnvironmentFile`, values taken literally), sets `HOME=/home/etl` (for `.pgpass`), and runs `python -m dw_etl "$@"` from `/opt/etl/app` with `exec`, so signals reach Python. A plain `runuser -u etl -- python -m dw_etl ...` fails: it has no `PG*` env and the wrong `HOME`. The wrapper is installed as a root-owned copy, not a symlink, because root runs it and `/opt/etl/app` is owned by `etl`. Re-install it after a deploy that changes it:
 ```bash
@@ -199,6 +199,15 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require" -c "select r
 ```
 
 **Raw archive:** `/mnt/raw/openfema/<dataset>/<run_id>/page_<skip>.json.gz`.
+
+## Alerting
+Healthchecks.io dead-man's switch for the nightly run (optional; added 2026-12-02). `dw-etl-daily.sh` reports each night to the check whose ping URL is `HC_PING_URL` in `/etc/dw-etl.env` (no URL: no pings, nothing else changes).
+- `<url>/start` before the first step; `<url>` when every step exited 0; `<url>/fail` otherwise, POSTing a summary (failed steps with exit codes) and the last ~10 KB of the run's output. Start and finish share a `?rid=` UUID, so healthchecks.io shows the run's duration.
+- Export **exit 3** (headline outside tolerance) is a failure: the summary names it and quotes the export's diff line (`headline outside tolerance vs published run …`). Fix: review `params.headline_diff`, then `dw-etl export --accept-headline-change`.
+- **A missed night** (timer, host or container down, the script hung past the check's grace time) is caught by the check's schedule: configure it as cron `30 3 * * *` UTC with a grace time above the longest run (the transform takes ~6 min; 1 h is safe).
+- Pings come from `infra/bin/hc-ping` (system `/usr/bin/python3`, standard library only; CT 220 has no curl), so a broken venv or deploy is still reported. 10 s timeout, 3 retries 2 s apart, no retries on 4xx other than 429; it **always exits 0**, so a monitoring outage never fails the job. It never prints the URL (anyone with it can ping the check).
+- The output still goes to the journal; the script also tees it into a temp file (`mktemp`, removed on exit) for the tail. The script is bash now (arrays, `PIPESTATUS`).
+- Tests: `tests/test_healthcheck.py` (fake `dw-etl` via `DW_ETL`, local HTTP server).
 
 ## Open Decisions
 1. **vzdump:** create or confirm the weekly job for pool `dw` (see Backups).

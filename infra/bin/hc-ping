@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+"""hc-ping: report the nightly ETL to a healthchecks.io-style check (dead-man's switch).
+
+    hc-ping start
+    hc-ping success
+    hc-ping fail [--summary TEXT]... [--log FILE]
+
+Reads HC_PING_URL (e.g. https://hc-ping.com/<uuid>) from the environment. Unset or empty: does
+nothing, silently. `start` pings <url>/start, `success` pings <url>, `fail` POSTs to <url>/fail
+with the summary lines and the last ~10 KB of the log as the body. HC_RID (optional) is sent as
+`?rid=` so start and finish pair up (healthchecks.io then reports the run's duration).
+
+Each request has a 10 s timeout and up to 3 retries (HC_RETRY_DELAY seconds apart, default 2).
+It ALWAYS exits 0: a monitoring outage must never fail the job. The URL is never printed (anyone
+who has it can ping the check).
+
+Standard library only, run by the system python3, so it still reports when the ETL's venv or
+code is broken.
+"""
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+TIMEOUT_S = 10
+RETRIES = 3
+TAIL_BYTES = 10 * 1024
+USER_AGENT = "dw-etl-hc-ping/1"
+
+
+def tail(path: str, n: int = TAIL_BYTES) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - n))
+            data = f.read()
+    except OSError as e:
+        return f"(log unavailable: {e.strerror})\n".encode()
+    if size > n:  # drop the partial first line
+        data = b"[...]\n" + data.split(b"\n", 1)[-1]
+    return data
+
+
+def build(argv: list[str]) -> tuple[str, bytes | None]:
+    if not argv or argv[0] not in ("start", "success", "fail"):
+        raise ValueError("usage: hc-ping start|success|fail [--summary TEXT]... [--log FILE]")
+    kind, rest = argv[0], argv[1:]
+    summary: list[str] = []
+    log = None
+    while rest:
+        opt = rest.pop(0)
+        if opt in ("--summary", "--log") and rest:
+            val = rest.pop(0)
+            if opt == "--summary":
+                summary.append(val)
+            else:
+                log = val
+        else:
+            raise ValueError(f"hc-ping: unexpected argument {opt!r}")
+    suffix = {"start": "/start", "success": "", "fail": "/fail"}[kind]
+    body = None
+    if kind == "fail" or summary or log:
+        parts = [s.encode() + b"\n" for s in summary]
+        if log:
+            parts.append(b"\n--- last %d KB of the log ---\n" % (TAIL_BYTES // 1024))
+            parts.append(tail(log))
+        body = b"".join(parts)
+    return suffix, body
+
+
+def ping(base: str, suffix: str, body: bytes | None, rid: str | None,
+         delay: float, opener=urllib.request.urlopen) -> bool:
+    url = base.rstrip("/") + suffix
+    if rid:
+        url += "?" + urllib.parse.urlencode({"rid": rid})
+    for attempt in range(RETRIES + 1):
+        req = urllib.request.Request(url, data=body, method="POST" if body is not None else "GET",
+                                     headers={"User-Agent": USER_AGENT})
+        try:
+            with opener(req, timeout=TIMEOUT_S) as r:
+                if 200 <= r.status < 300:
+                    return True
+                err = f"HTTP {r.status}"
+        except urllib.error.HTTPError as e:
+            err = f"HTTP {e.code}"
+            if 400 <= e.code < 500 and e.code != 429:  # bad URL/check: retrying won't help
+                break
+        except (OSError, ValueError) as e:  # URLError, timeouts, bad URL
+            err = type(e).__name__
+        if attempt < RETRIES:
+            time.sleep(delay)
+    print(f"hc-ping: {suffix or '/'} ping failed ({err}); continuing", file=sys.stderr)
+    return False
+
+
+def main(argv: list[str]) -> int:
+    base = os.environ.get("HC_PING_URL", "").strip()
+    if not base:
+        return 0
+    try:
+        suffix, body = build(argv)
+        delay = float(os.environ.get("HC_RETRY_DELAY", "2"))
+        ping(base, suffix, body, os.environ.get("HC_RID") or None, delay)
+    except Exception as e:  # noqa: BLE001 - never fail the job
+        print(f"hc-ping: {e}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
