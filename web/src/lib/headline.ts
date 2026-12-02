@@ -17,7 +17,8 @@ export interface Lead {
   claimsUpper: number | null;
   paidLower: number | null;
   paidUpper: number | null;
-  paidTotal: number;
+  /** Paid on the placed claims (same three statuses as `placed`; excludes no-county claims). */
+  paidPlaced: number;
 }
 
 export function allAll(recs: HeadlineRecord[]): HeadlineRecord {
@@ -37,7 +38,7 @@ export function lead(recs: HeadlineRecord[]): Lead {
     claimsUpper: a.pct_outside_upper_claims,
     paidLower: a.pct_outside_lower_paid,
     paidUpper: a.pct_outside_upper_paid,
-    paidTotal: a.paid_total,
+    paidPlaced: a.paid_matched + a.paid_outside_state_declared + a.paid_outside_undeclared,
   };
 }
 
@@ -65,22 +66,24 @@ export function periodRanges(recs: HeadlineRecord[], periods: readonly string[])
   return out;
 }
 
-export type SortKey =
-  | "state"
-  | "claims"
-  | "pct_outside_lower_claims"
-  | "pct_outside_upper_claims"
-  | "pct_outside_lower_paid"
-  | "pct_outside_upper_paid";
+/** Ranges sort by their lower bound. */
+export type SortKey = "state" | "claims" | "pct_outside_lower_claims" | "pct_outside_lower_paid";
 
-/** State rows for one period, sorted; nulls always last. Ties broken by state code. */
+/** Default threshold of the state table's "hide small states" toggle. */
+export const MIN_STATE_CLAIMS = 1000;
+
+/** State rows for one period, sorted; nulls always last. Ties broken by state code.
+ *  `minClaims` drops rows with fewer claims (in that period). */
 export function stateRows(
   recs: HeadlineRecord[],
   period: string,
   key: SortKey = "pct_outside_lower_claims",
   dir: "asc" | "desc" = "desc",
+  minClaims = 0,
 ): HeadlineRecord[] {
-  const rows = recs.filter((r) => r.period === period && r.state !== "ALL");
+  const rows = recs.filter(
+    (r) => r.period === period && r.state !== "ALL" && r.claims >= minClaims,
+  );
   const sign = dir === "asc" ? 1 : -1;
   return rows.sort((a, b) => {
     const x = a[key];

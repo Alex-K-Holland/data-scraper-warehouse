@@ -53,6 +53,8 @@ describe("format", () => {
   it("periods", () => {
     expect(formatPeriod("1986-89")).toBe("1986–89");
     expect(formatPeriod("2000s")).toBe("2000s");
+    expect(formatPeriod("2010s")).toBe("2010s");
+    expect(formatPeriod("2020-26")).toBe("2020–26 (to date)");
     expect(formatPeriod("ALL")).toBe("All years");
     expect(formatPeriod("ALL", "1986–2026")).toBe("1986–2026");
   });
@@ -70,7 +72,7 @@ const COLS = [
 function row(state: string, period: string, claims: number, lo: number | null, up: number | null,
   plo: number | null, pup: number | null, small = false): Headline["rows"][number] {
   return [state, period as Headline["rows"][number][1], claims, 10, 1, 2, 1, up, lo, pup, plo, 1.0,
-    small, 100, 90, 4, 6, 0, 9, 4, 3];
+    small, 105, 90, 4, 6, 5, 9, 4, 3];
 }
 
 const H: Headline = {
@@ -98,6 +100,15 @@ describe("headline derivations", () => {
       paidLower: 6.8, paidUpper: 7.8, placed: 13 });
   });
 
+  it("lead: placed claims and their dollars come from the same three statuses", () => {
+    // matched 10 + outside 1 + 2 = 13 claims; paid 90 + 4 + 6 = 100, not paid_total 105
+    // (which includes the 5 paid on no-county claims).
+    const l = lead(recs);
+    expect(l.placed).toBe(13);
+    expect(l.paidPlaced).toBe(100);
+    expect(l.paidPlaced).not.toBe(recs.find((r) => r.state === "ALL" && r.period === "ALL")?.paid_total);
+  });
+
   it("period ranges skip ALL and keep period order", () => {
     const r = periodRanges(recs, H.periods);
     expect(r.map((x) => `${x.period}/${x.measure}`)).toEqual([
@@ -112,6 +123,18 @@ describe("headline derivations", () => {
     expect(stateRows(recs, "ALL", "state", "asc").map((r) => r.state))
       .toEqual(["AK", "GU", "LA", "TX"]);
     expect(stateRows(recs, "1990s").map((r) => r.state)).toEqual(["TX"]);
+  });
+
+  it("state rows: sort by the lower bound of dollars", () => {
+    expect(stateRows(recs, "ALL", "pct_outside_lower_paid").map((r) => r.state))
+      .toEqual(["LA", "TX", "AK", "GU"]);
+  });
+
+  it("state rows: minClaims hides small states and territories (per period)", () => {
+    expect(stateRows(recs, "ALL", "pct_outside_lower_claims", "desc", 100).map((r) => r.state))
+      .toEqual(["LA", "TX"]);
+    expect(stateRows(recs, "ALL", "claims", "desc", 600).map((r) => r.state)).toEqual(["LA"]);
+    expect(stateRows(recs, "1990s", "claims", "desc", 101)).toEqual([]);
   });
 
   it("throws without an ALL/ALL row", () => {

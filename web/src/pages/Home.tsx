@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { Fragment, lazy, Suspense, useMemo } from "react";
 import { Link } from "react-router";
 import { StateTable } from "../components/StateTable";
 import { useTitle } from "../lib/site";
@@ -34,6 +34,18 @@ export function Home() {
   );
 }
 
+/** Wraps only between words, never at the en dash inside "1986–89". */
+function KeepWords({ text }: { text: string }) {
+  // The space stays outside the nowrap spans, so the label can still wrap between words.
+  // Spaces inside parentheses don't split: "(to date)" stays together.
+  return text.split(/ (?![^(]*\))/).map((w, i) => (
+    <Fragment key={i}>
+      {i > 0 && " "}
+      <span className="nowrap">{w}</span>
+    </Fragment>
+  ));
+}
+
 function HeadlineView({ h }: { h: Headline }) {
   const recs = useMemo(() => headlineRecords(h), [h]);
   const l = useMemo(() => lead(recs), [recs]);
@@ -53,10 +65,10 @@ function HeadlineView({ h }: { h: Headline }) {
         Of the {formatCount(l.placed)} National Flood Insurance Program claims for losses since
         1986 that can be placed in a county, between <strong>{formatPct(l.claimsLower)}</strong>{" "}
         and <strong>{formatPct(l.claimsUpper)}</strong> were for losses outside any federally
-        declared flood disaster covering that county. Those claims account for between{" "}
-        <strong>{formatPct(l.paidLower)}</strong> and <strong>{formatPct(l.paidUpper)}</strong> of
-        the{" "}
-        {formatUSDCompact(l.paidTotal)} paid on all claims (in nominal dollars).
+        declared flood disaster covering that county. Of the {formatUSDCompact(l.paidPlaced)} paid
+        on those claims (in nominal dollars), between <strong>{formatPct(l.paidLower)}</strong>{" "}
+        and <strong>{formatPct(l.paidUpper)}</strong> went to claims outside a declared flood
+        disaster.
       </p>
 
       <aside className="how-to-read" aria-labelledby="how-to-read">
@@ -80,7 +92,8 @@ function HeadlineView({ h }: { h: Headline }) {
           <li>
             <strong>Dollars</strong> are amounts paid (building, contents and Increased Cost of
             Compliance), not adjusted for inflation. {formatCount(l.noCounty)} claims (
-            {formatPct(l.pctNoCounty)}) have no county and are excluded from the shares.
+            {formatPct(l.pctNoCounty)}) have no county and are excluded from the shares and the totals
+            above.
           </li>
         </ul>
         <p>
@@ -114,7 +127,7 @@ function HeadlineView({ h }: { h: Headline }) {
           </Suspense>
         </figure>
         <div className="table-scroll" role="region" aria-labelledby="period-table-caption" tabIndex={0}>
-          <table className="compact">
+          <table className="compact ranges">
             <caption id="period-table-caption">The chart's data: shares by period of loss</caption>
             <thead>
               <tr>
@@ -136,7 +149,9 @@ function HeadlineView({ h }: { h: Headline }) {
                 if (!r) return null;
                 return (
                   <tr key={p} className={p === "ALL" ? "total" : undefined}>
-                    <th scope="row">{formatPeriod(p, "All years, 1986–2026")}</th>
+                    <th scope="row">
+                      <KeepWords text={formatPeriod(p, "All years, 1986–2026")} />
+                    </th>
                     <td className="num">
                       {formatPctRange(r.pct_outside_lower_claims, r.pct_outside_upper_claims)}
                     </td>

@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-01):** M0–M3 merged (M2 #6, M3 #7); `https://floods.alexkholland.dev` still serves the placeholder page (the app is not deployed yet). `data/` holds run `20261201T124017Z-local` (one manual export). In progress: export hardening (headline tolerance vs the last published export, slim public manifest) and enabling the nightly export on CT 220.
+**Status (2026-12-01):** M0–M3 merged (M2 #6, M3 #7), export hardening merged (#8). The nightly export runs on CT 220 (`DW_EXPORT_ENABLED=true`); the live run is `20261202T012427Z-e39`. `https://floods.alexkholland.dev` still serves the placeholder page: the app is not deployed yet (pre-launch fixes in progress).
 
 ## Architecture (planned)
 ```
@@ -162,8 +162,9 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
 - **Pages:** Home (lead sentence with the lower–upper range for claims and dollars since 1986;
   period range chart with its data table; state table sortable, small cells greyed, period
   selector; "how to read this"), Methodology (from the vault note), placeholders for Map,
-  Disasters, Undeclared floods; 404 page. Footer: data date from the manifest, FEMA attribution
-  and disclaimer, GitHub link placeholder.
+  Disasters, Undeclared floods (routes only; not in the nav until M4: `SHOW_M4_PAGES` in
+  `web/src/lib/site.ts`); 404 page. Footer: data date from the manifest, FEMA attribution
+  and disclaimer, byline. The GitHub link appears once `GITHUB_URL` is set (M5).
 - **Build (2026-12-01):** main chunk 346 KB (109 KB gzipped), chart chunk (Plot + d3, lazy)
   277 KB (93 KB gzipped), CSS 5 KB.
 - **CSP finding:** the production CSP needs **no relaxation**. Observable Plot appends a

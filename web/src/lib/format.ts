@@ -60,8 +60,12 @@ export function formatDate(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? DASH : dateFmt.format(d);
 }
 
-/** "1986-89" -> "1986–89", "2020-26" -> "2020–26", "ALL" -> allLabel. */
+/** Periods still receiving claims (the export's open period; see export/tolerance.py). */
+export const OPEN_PERIODS: ReadonlySet<string> = new Set(["2020-26"]);
+
+/** "1986-89" -> "1986–89", "2020-26" -> "2020–26 (to date)", "ALL" -> allLabel. */
 export function formatPeriod(p: string, allLabel = "All years"): string {
   if (p === "ALL") return allLabel;
-  return p.replace("-", "–");
+  const label = p.replace("-", "–");
+  return OPEN_PERIODS.has(p) ? `${label} (to date)` : label;
 }
