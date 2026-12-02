@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-01):** M0–M3 merged (M2 #6, M3 #7), export hardening merged (#8). The nightly export runs on CT 220 (`DW_EXPORT_ENABLED=true`); the live run is `20261202T012427Z-e39`. `https://floods.alexkholland.dev` still serves the placeholder page: the app is not deployed yet (pre-launch fixes in progress).
+**Status (2026-12-02):** M0–M3 merged (M2 #6, M3 #7), export hardening merged (#8), pre-launch fixes merged (#9); M4 (map, disasters, undeclared floods) in review on `phase3/m4-explore`. The nightly export runs on CT 220 (`DW_EXPORT_ENABLED=true`); the live run is `20261202T012427Z-e39`. `https://floods.alexkholland.dev` still serves the placeholder page: the app is not deployed yet.
 
 ## Architecture (planned)
 ```
@@ -161,9 +161,8 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
   `runManifest()` reads the run's full manifest (file list, checksums) when needed.
 - **Pages:** Home (lead sentence with the lower–upper range for claims and dollars since 1986;
   period range chart with its data table; state table sortable, small cells greyed, period
-  selector; "how to read this"), Methodology (from the vault note), placeholders for Map,
-  Disasters, Undeclared floods (routes only; not in the nav until M4: `SHOW_M4_PAGES` in
-  `web/src/lib/site.ts`); 404 page. Footer: data date from the manifest, FEMA attribution
+  selector; "how to read this"), Methodology (from the vault note), the M4 pages (below; nav
+  links behind `SHOW_M4_PAGES` in `web/src/lib/site.ts`, now true); 404 page. Footer: data date from the manifest, FEMA attribution
   and disclaimer, byline. The GitHub link appears once `GITHUB_URL` is set (M5).
 - **Build (2026-12-01):** main chunk 346 KB (109 KB gzipped), chart chunk (Plot + d3, lazy)
   277 KB (93 KB gzipped), CSS 5 KB.
@@ -179,6 +178,37 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
   `index.html` `max-age=60` uploaded last, never touches `data/`, `--dry-run`. Rollback:
   re-upload the saved previous `index.html`.
 
+## M4: map, disasters, undeclared floods (`web/`)
+Built on the **existing export contract** (schema_version 1, no exporter change, no re-export
+needed): `county_year/index.json` + `<year>.json`, `counties.json`, `disasters/index.json` +
+`<number>.json`, `events.json`. Details and the map internals: [`web/README.md`](../web/README.md) → Maps.
+- **`/map`:** county choropleth (canvas, d3-geo `geoAlbersUsa`, us-atlas 2017 counties bundled
+  as a hashed asset). Metrics: claims outside, lower bound (default) / upper bound / dollars
+  outside (lower bound) / total claims, as counts; shares are in the tooltip and tables. Year
+  slider 1978 → latest with play/pause, default the latest complete year; years before 1986
+  dashed on the scale and badged "less reliable" with a note; county-years with < 10 claims
+  grey; designation-gap county-years hatched; one log-decade color scale per metric for all
+  years (from the index). Tooltip on hover and keyboard focus; selected-county panel; "Top 20
+  counties" table for the current metric; territories (not in the projection) in a table.
+  Adjacent years prefetched. Deep link `/map?year=2017&metric=lower&county=48201`.
+- **`/disasters`:** the flood-relevant declarations with matched claims (1,687 of 2,740),
+  searchable (number, title, state), filterable by state, type and declaration year, sortable
+  by claims, $, date and number; shows the relevance reason. 50 rows, then "show more".
+- **`/disasters/:number`:** header (number, type, title, state, incident period, declared date,
+  relevance reason, link to fema.gov/disaster/<n>), totals, county map zoomed to the affected
+  state(s) shaded by matched claims, county table (links to the map at that year).
+- **`/undeclared-floods`:** explainer (event = ≥ 10 outside claims, one county, one day; why
+  designation-gap rows need caution, Orleans / DR-1049); default `outside_undeclared` and loss
+  year ≥ 1986, sorted by claims; toggles for "declared elsewhere in the state" and pre-1986;
+  state filter; nearest county flood declaration linked, with the gap in days and whether the
+  loss came before or after its incident period; flags.
+- **Bundle (2026-12-02):** main chunk 350 KB (110.6 KB gzipped; was 346 / 109), per-route chunks
+  5–11 KB, shared map code 10.5 KB, d3-geo 34 KB (12.5 KB gzipped, shared with Plot), Plot chunk
+  243 KB (81 KB gzipped), county geometry 842 KB (260 KB gzipped, map pages only).
+- **Checks:** `npm run csp-check` clean on every route (incl. map hover): **no CSP change**.
+  `npm run a11y`: 0 axe violations on 10 routes × light/dark × 375/1280 px, no page overflow,
+  keyboard drive of map and slider OK.
+
 ## Milestones
 | | Scope |
 |---|---|
@@ -186,7 +216,7 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
 | M1 | Terraform infra: S3, CloudFront, ACM, DNS |
 | M2 | Export step: mart → static files → S3 |
 | M3 | React skeleton + headline + methodology page |
-| M4 | Map, state/county drill-down, events list |
+| M4 | Map, state/county drill-down, events list (PR `phase3/m4-explore`) |
 | M5 | Polish + public repo |
 
 ## Open decisions

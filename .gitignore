@@ -48,3 +48,6 @@ web/dist/
 
 # Claude Code per-machine settings
 .claude/settings.local.json
+
+# Local review screenshots (web/scripts/a11y-check.mjs --shots)
+.review/

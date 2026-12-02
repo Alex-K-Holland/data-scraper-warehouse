@@ -94,9 +94,9 @@ try {
     }, sessionId);
     await send(ws, "Page.navigate", { url: base + path }, sessionId);
     await sleep(3000); // load, fetch data, render the chart
-    // Hover across the first chart so pointer-driven tooltips render under the CSP too.
+    // Hover across the first chart or map so pointer-driven tooltips render under the CSP too.
     const box = await send(ws, "Runtime.evaluate", {
-      expression: "(()=>{const s=document.querySelector('.plot-chart svg');if(!s)return null;const r=s.getBoundingClientRect();s.scrollIntoView();const q=s.getBoundingClientRect();return JSON.stringify([q.left,q.top,q.width,q.height])})()",
+      expression: "(()=>{const s=document.querySelector('.plot-chart svg, .county-map canvas');if(!s)return null;const r=s.getBoundingClientRect();s.scrollIntoView();const q=s.getBoundingClientRect();return JSON.stringify([q.left,q.top,q.width,q.height])})()",
       returnByValue: true,
     }, sessionId);
     let tips = 0;
@@ -108,7 +108,7 @@ try {
         }, sessionId);
         await sleep(80);
         const t = await send(ws, "Runtime.evaluate", {
-          expression: "document.querySelectorAll('.plot-chart [aria-label=tip] text, .plot-chart g[aria-label=tip] path').length",
+          expression: "document.querySelectorAll('.plot-chart [aria-label=tip] text, .plot-chart g[aria-label=tip] path, .map-tip').length",
           returnByValue: true,
         }, sessionId);
         tips = Math.max(tips, t.result.value);

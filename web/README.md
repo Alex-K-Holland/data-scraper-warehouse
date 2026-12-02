@@ -1,9 +1,9 @@
 # web/ — public website (React SPA)
 
-**Status: M3 skeleton (2026-12-01).** Vite + React + TypeScript + React Router; home page with
-the headline, methodology page, placeholders for Map, Disasters and Undeclared floods (routes
-only; linked from the nav when `SHOW_M4_PAGES` in `src/lib/site.ts` is true, for M4).
-Not deployed yet. Design: [`docs/website.md`](../docs/website.md).
+**Status: M4 (2026-12-02, PR open).** Vite + React + TypeScript + React Router; home page with
+the headline, county map (`/map`), flood declarations (`/disasters`, `/disasters/:number`),
+undeclared flood events (`/undeclared-floods`), methodology. `SHOW_M4_PAGES` in
+`src/lib/site.ts` hides the three M4 nav links if set to false (routes stay). Not deployed yet. Design: [`docs/website.md`](../docs/website.md).
 
 A static single-page app that reads the published export of the warehouse's `mart` views
 (`/data/manifest.json`, then `/data/<run_id>/…`); the browser never talks to the database.
@@ -23,7 +23,8 @@ npm run dev
 | `npm run preview` | serves `dist/` **with the production CSP and security headers** |
 | `npm test` | Vitest (data client, formatting, headline derivations) |
 | `npm run lint` / `typecheck` | ESLint / TypeScript |
-| `npm run csp-check -- http://localhost:4173 / /methodology` | headless Chrome against `preview`: fails on console errors, CSP violations or failed requests (also hovers the chart) |
+| `npm run csp-check -- http://localhost:4173 / /methodology /map …` | headless Chrome against `preview`: fails on console errors, CSP violations or failed requests (also hovers the chart or map) |
+| `npm run a11y -- http://localhost:4173 [--shots .review]` | axe-core (WCAG 2.2 A/AA + best practice) on every route, light and dark, 375 px and 1280 px, plus page overflow and a keyboard drive of the map and slider (playwright-core with the system Chrome; `CHROME=` overrides). `--shots` saves full-page screenshots to the git-ignored `web/.review/` |
 
 ## Layout
 - `src/data/client.ts`: manifest → run files, cached per run; a 404 (run pruned while the tab was
@@ -32,8 +33,33 @@ npm run dev
   Schemas (`python -m dw_etl.export.gen_ts > web/src/data/types.ts`); don't edit it.
 - `src/lib/`: formatting, headline derivations, state names, site constants, the Plot CSP helper.
 - `src/components/`: layout (header, footer with data date and FEMA attribution), period chart
-  (Observable Plot, lazy-loaded), state table.
-- `src/pages/`: Home, Methodology, placeholders.
+  (Observable Plot, lazy-loaded), state table, `CountyMap` (canvas choropleth), legend, sortable
+  headers.
+- `src/pages/`: Home, Methodology (main bundle); MapPage, DisastersPage, DisasterDetail,
+  UndeclaredPage (one lazy chunk each, `React.lazy` so the header and footer stay up while one
+  loads); 404.
+- `src/lib/countyYear.ts`, `disasters.ts`, `events.ts`: the M4 data logic (metrics, color bins,
+  filters, sorting; tested in `m4.test.ts`). `src/lib/geo.ts`: county geometry.
+
+## Maps
+- **Geometry:** `us-atlas` `counties-10m.json` (Census 2017 boundaries), imported with `?url`,
+  so it ships as a hashed, immutable asset from `site/assets/` (842 KB, 260 KB gzipped, loaded
+  only by the map pages). No CDN. Projected with d3-geo `geoAlbersUsa` (AK and HI as insets).
+  PR, VI, GU, AS and MP are not in that projection: the map page lists them in a table, as it
+  does any county code without a 2017 boundary.
+- **Canvas** (not SVG) for ~3,200 counties: paths are projected once per width into `Path2D`s;
+  redraws only refill. Hit testing: bounding box, then `isPointInPath`.
+- **Colors:** CSS custom properties `--map-*` in `styles.css` (the canvas reads them, so light
+  and dark mode match the legend). One-hue sequential blue (the site's series-1 ramp, light →
+  dark; the anchor flips in dark mode), neutral greys for "fewer than 10 claims" and "no
+  claims", two-tone 45° hatching for designation gaps (visible on every fill).
+- **Scale:** log-decade bins fixed per metric from `county_year/index.json` (max over all
+  years), so every year uses the same colors.
+- **Keyboard:** the canvas is focusable; arrow keys move to the nearest county in that direction,
+  Enter selects (outline + details panel + `?county=`), Escape closes the tooltip. A polite live
+  region reads the focused county. Every map has a table with the same data.
+- **Deep links:** `/map?year=2017&metric=lower|upper|dollars|claims&county=48201`; the disasters
+  and events filters and sorts are in the query string too.
 
 ## Rules
 - **CSP is `'self'` only** (no inline scripts or `<style>`, no external fonts, CDNs or APIs). Plot
@@ -43,7 +69,9 @@ npm run dev
 - Numbers come from the export as published (shares 1 dp, whole dollars); the UI formats, never
   recomputes headline figures.
 - Accessibility: semantic landmarks, skip link, focus moved to `<main>` on navigation, sortable
-  table headers are buttons with `aria-sort`, every chart has a visible data table.
+  table headers are buttons with `aria-sort`, every chart and map has a visible data table,
+  `npm run a11y` passes with 0 axe violations. Plot's per-mark `<g aria-label>` is removed
+  (`tidyPlotAria`), the chart svg is `role="img"` with its own label.
 
 ## Deploy (manual; not run yet)
 `scripts/deploy.sh [--dry-run] [--profile alex] [--bucket NAME] [--skip-build]`: lint, test,

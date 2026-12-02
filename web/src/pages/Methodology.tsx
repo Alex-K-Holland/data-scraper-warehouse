@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useTitle } from "../lib/site";
 
 // Drafted from the project's methodology notes (2026-11-30 snapshot). Figures quoted here are
@@ -194,8 +195,19 @@ export function Methodology() {
         <li>Where a cell has no outside claims, the outside share is shown as 0%.</li>
         <li>
           “Undeclared flood events” are groups of at least ten outside claims in one county on one
-          day. By default the list shows undeclared events from 1986 on; events in a designation
-          gap are flagged.
+          day. By default the <Link to="/undeclared-floods">list</Link> shows undeclared events
+          from 1986 on; events in a designation gap are flagged.
+        </li>
+        <li>
+          On the <Link to="/map">map</Link>, county-years with fewer than ten claims are greyed,
+          county-years in a designation gap are hatched, and years before 1986 are marked as less
+          reliable. One color scale serves all years. Puerto Rico and the other territories are
+          not on the map and are listed in a table below it.
+        </li>
+        <li>
+          The <Link to="/disasters">declarations list</Link> shows flood-related declarations
+          with at least one matched claim, and why each counts as a flood disaster (its incident
+          type, or a flood hazard named in its title).
         </li>
         <li>The data date in the footer is the last time the warehouse processed FEMA's data.</li>
       </ul>

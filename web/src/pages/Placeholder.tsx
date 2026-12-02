@@ -1,20 +1,6 @@
 import { Link, isRouteErrorResponse, useRouteError } from "react-router";
 import { useTitle } from "../lib/site";
 
-export function Placeholder({ title, summary }: { title: string; summary: string }) {
-  useTitle(title);
-  return (
-    <>
-      <h1>{title}</h1>
-      <p>{summary}</p>
-      <p>This page is not available yet.</p>
-      <p>
-        <Link to="/">Back to the headline</Link>
-      </p>
-    </>
-  );
-}
-
 export function NotFound() {
   useTitle("Page not found");
   return (
