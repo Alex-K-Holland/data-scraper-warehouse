@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDataClient, DataError } from "./client";
+import { createDataClient, DataError, MANIFEST_MAX_AGE_MS } from "./client";
 import { records } from "./table";
 
 const RUN1 = "20261201T124017Z-local";
@@ -115,6 +115,44 @@ describe("data client", () => {
     f.routes[`/data/${RUN2}/events.json`] = { run: 2 };
     await expect(c.events()).resolves.toEqual({ run: 2 });
     await expect(c.manifest()).resolves.toMatchObject({ run_id: RUN2 });
+  });
+
+  it("re-reads a manifest older than the max age; a tab left open picks up the new run", async () => {
+    let t = 0;
+    const f = fakeFetch({
+      "/data/manifest.json": manifest(RUN1),
+      [`/data/${RUN1}/headline.json`]: { run: 1 },
+      [`/data/${RUN2}/headline.json`]: { run: 2 },
+    });
+    const c = createDataClient({ fetchImpl: f.fetchImpl, now: () => t });
+    expect((await c.manifest()).run_id).toBe(RUN1);
+    expect(await c.headline()).toEqual({ run: 1 });
+    // The nightly export publishes RUN2 (a newer data_as_of) while the tab stays open.
+    f.routes["/data/manifest.json"] = {
+      ...manifest(RUN2),
+      data_as_of: { last_successful_transform: "2026-12-02T21:54:29.622959Z", datasets: [] },
+    };
+    t = MANIFEST_MAX_AGE_MS - 1;
+    expect((await c.manifest()).run_id).toBe(RUN1); // still fresh: no request
+    expect(f.calls.filter((u) => u === "/data/manifest.json")).toHaveLength(1);
+    t = MANIFEST_MAX_AGE_MS + 1;
+    const m = await c.manifest();
+    expect(m.run_id).toBe(RUN2);
+    expect(m.data_as_of.last_successful_transform).toBe("2026-12-02T21:54:29.622959Z");
+    expect(await c.headline()).toEqual({ run: 2 }); // run files follow the new run
+  });
+
+  it("a failed re-read of a stale manifest keeps the last good one", async () => {
+    let t = 0;
+    const f = fakeFetch({ "/data/manifest.json": manifest(RUN1) });
+    const c = createDataClient({ fetchImpl: f.fetchImpl, now: () => t });
+    await c.manifest();
+    f.routes["/data/manifest.json"] = 503;
+    t = 2 * MANIFEST_MAX_AGE_MS;
+    expect((await c.manifest()).run_id).toBe(RUN1);
+    expect((await c.manifest()).run_id).toBe(RUN1); // and again (each call retries)
+    f.routes["/data/manifest.json"] = manifest(RUN2);
+    expect((await c.manifest()).run_id).toBe(RUN2);
   });
 
   it("a 404 with an unchanged manifest is a real error", async () => {

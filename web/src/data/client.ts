@@ -2,8 +2,10 @@
 // The public manifest is slim (schema_version, run_id, generated_at, data_as_of); the file list
 // with sizes and checksums is in the run's own manifest (/data/<run_id>/manifest.json).
 // Run files never change, so each is fetched at most once per run (promise cache). The manifest
-// is read once per session; if a run file 404s (the run was pruned while the tab stayed open),
-// the manifest is re-read once and the file fetched from the current run.
+// is cached for MANIFEST_MAX_AGE_MS and re-read on the next call after that, so a tab left open
+// across a nightly export picks up the new run (and the footer its new date); a failed re-read
+// keeps the last good manifest. If a run file 404s (the run was pruned while the tab stayed
+// open), the manifest is re-read at once and the file fetched from the current run.
 import type {
   Counties,
   CountyPeriod,
@@ -20,6 +22,8 @@ import type {
 } from "./types";
 
 export const SCHEMA_VERSION = 1;
+/** How long a fetched manifest is trusted before the next call re-reads it (the CDN caches 60 s). */
+export const MANIFEST_MAX_AGE_MS = 5 * 60 * 1000;
 
 export type RunPath =
   | "manifest.json"
@@ -46,6 +50,8 @@ export class DataError extends Error {
 export interface DataClientOptions {
   base?: string;
   fetchImpl?: typeof fetch;
+  /** Clock for the manifest's max age (tests). */
+  now?: () => number;
 }
 
 export interface DataClient {
@@ -66,9 +72,11 @@ export interface DataClient {
   events(): Promise<Events>;
 }
 
-export function createDataClient({ base = "/data", fetchImpl }: DataClientOptions = {}): DataClient {
+export function createDataClient({ base = "/data", fetchImpl, now = Date.now }: DataClientOptions = {}): DataClient {
   const doFetch = fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   let manifestP: Promise<Manifest> | null = null;
+  let manifestAt = 0; // when manifestP was started
+  let lastGood: Manifest | null = null;
   const files = new Map<string, Promise<unknown>>();
 
   async function getJson<T>(url: string): Promise<T> {
@@ -90,9 +98,14 @@ export function createDataClient({ base = "/data", fetchImpl }: DataClientOption
       if (!/^[0-9]{8}T[0-9]{6}Z-[a-z0-9]+$/.test(m.run_id)) {
         throw new DataError(`invalid run_id ${JSON.stringify(m.run_id)}`);
       }
+      if (lastGood && lastGood.run_id !== m.run_id) {
+        for (const k of files.keys()) if (!k.startsWith(`${m.run_id}/`)) files.delete(k);
+      }
+      lastGood = m;
       return m;
     });
     manifestP = p;
+    manifestAt = now();
     p.catch(() => {
       if (manifestP === p) manifestP = null; // retry on the next call
     });
@@ -100,7 +113,11 @@ export function createDataClient({ base = "/data", fetchImpl }: DataClientOption
   }
 
   function manifest(): Promise<Manifest> {
-    return manifestP ?? loadManifest();
+    if (manifestP && now() - manifestAt < MANIFEST_MAX_AGE_MS) return manifestP;
+    if (!lastGood) return manifestP ?? loadManifest();
+    // Stale: re-read, but a failed re-read (offline, CDN hiccup) keeps the last good manifest.
+    const prev = lastGood;
+    return loadManifest().catch(() => prev);
   }
 
   function fileForRun<T>(runId: string, path: RunPath): Promise<T> {
