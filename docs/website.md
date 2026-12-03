@@ -281,8 +281,8 @@ and later declarations would lower it within the ±2.0 pt open-period tolerance.
   GitHub Actions CI (ruff, pytest, web lint/typecheck/test/build, gitleaks; actions pinned by
   SHA; no cloud credentials), `infra/local/bootstrap.sql` and `npm run data:live` for running
   without the homelab.
-- **Public flag:** `REPO_PUBLIC` in `web/src/lib/site.ts` (false) gates the footer's GitHub link
-  and the Methodology "About" section. Flip it, then deploy, after the repository is public.
+- **Public flag:** `REPO_PUBLIC` in `web/src/lib/site.ts` gates the footer's GitHub link and the
+  Methodology "About" section. It is true since the repository went public (2026-12-03).
 
 ## Milestones
 | | Scope |

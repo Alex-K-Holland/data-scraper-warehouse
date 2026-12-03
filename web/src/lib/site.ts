@@ -9,7 +9,7 @@ export const SHOW_M4_PAGES = true;
 
 /** Flip to true once the GitHub repository is public (then deploy): shows the footer's source
  * link and the Methodology page's "About" section. Nothing points at the repo while false. */
-export const REPO_PUBLIC = false;
+export const REPO_PUBLIC = true;
 export const REPO_URL = "https://github.com/Alex-K-Holland/data-scraper-warehouse";
 /** Public repository link; empty while the repo is private. Nothing is shown while empty. */
 export const GITHUB_URL = REPO_PUBLIC ? REPO_URL : "";
