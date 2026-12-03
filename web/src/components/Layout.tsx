@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { data } from "../data/client";
-import { useData } from "../data/useData";
+import type { Manifest } from "../data/types";
+import type { Loadable } from "../data/useData";
 import { formatDate } from "../lib/format";
 import { AUTHOR, GITHUB_URL, SHOW_M4_PAGES, SITE_TITLE } from "../lib/site";
 
@@ -14,8 +15,34 @@ const NAV = [
   { to: "/methodology", label: "Methodology" },
 ].filter((n) => SHOW_M4_PAGES || !n.m4);
 
-function DataAsOf() {
-  const m = useData("manifest", () => data.manifest());
+/** The manifest, re-checked on every navigation and whenever the tab becomes visible again (the
+ * client re-reads it once it is older than MANIFEST_MAX_AGE_MS). A tab left open across a nightly
+ * export therefore shows the new date instead of the one it loaded with. The last value stays on
+ * screen while a re-check runs. */
+function useLiveManifest(pathname: string): Loadable<Manifest> {
+  const [m, setM] = useState<Loadable<Manifest>>({ state: "loading" });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && setTick((t) => t + 1);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    data.manifest().then(
+      (value) => live && setM({ state: "ready", value }),
+      (error: unknown) =>
+        live && setM((prev) => (prev.state === "ready" ? prev : { state: "error", error: error as Error })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [pathname, tick]);
+  return m;
+}
+
+function DataAsOf({ pathname }: { pathname: string }) {
+  const m = useLiveManifest(pathname);
   if (m.state === "loading") return <span>Data as of …</span>;
   if (m.state === "error") return <span>Data as of: unavailable</span>;
   const { data_as_of } = m.value;
@@ -73,7 +100,7 @@ export function Layout() {
       <footer className="site-footer">
         <div className="wrap">
           <p>
-            <DataAsOf />
+            <DataAsOf pathname={pathname} />
           </p>
           <p>
             Source: FEMA OpenFEMA (NFIP Claims v3, Disaster Declarations Summaries v2). This

@@ -102,6 +102,9 @@ def test_success_pings_start_then_success(server, fake_etl, tmp_path):
     rids = {p.split("rid=")[1] for _, p, _ in H.hits}
     assert len(rids) == 1 and len(rids.pop()) == 36           # start and finish share one rid
     assert "INFO fake export: export --nightly" in r.stdout    # output still reaches the journal
+    sent = [ln for ln in r.stdout.splitlines() if ln.startswith("hc-ping:")]
+    assert sent == ["hc-ping: start sent", "hc-ping: success sent"]  # one line per ping
+    assert url not in r.stdout + r.stderr                      # never the URL
     assert not list(tmp_path.glob("dw-etl-daily.*"))           # temp log removed
 
 
@@ -114,6 +117,8 @@ def test_failure_posts_summary_and_log_tail(server, fake_etl, tmp_path):
     assert "1 step(s) failed" in body and "- transform (exit 1)" in body
     assert "INFO fake declarations" in body and "INFO fake export" in body
     assert "headline outside tolerance" not in body
+    assert "hc-ping: start sent" in body                       # the start line is in the log tail
+    assert r.stdout.splitlines()[-1] == "hc-ping: fail sent"
 
 
 def test_export_exit_3_is_a_failure_with_the_diff(server, fake_etl, tmp_path):

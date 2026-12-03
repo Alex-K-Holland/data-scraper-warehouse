@@ -167,6 +167,9 @@ Vite 8 + React 19 + TypeScript 6.0 (typescript-eslint supports < 6.1) + React Ro
 Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md).
 - **Data client:** `/data/manifest.json`, then `/data/<run_id>/<path>`, each file fetched once
   per run; on a 404 the manifest is re-read once (the run was pruned while a tab stayed open).
+  The manifest is trusted for 5 minutes, then re-read on the next call (a failed re-read keeps
+  the last good one). The footer re-checks it on every navigation and when the tab becomes
+  visible again, so a tab left open across a nightly export shows the new "Data as of" date.
   `runManifest()` reads the run's full manifest (file list, checksums) when needed.
 - **Pages:** Home (lead sentence with the lower–upper range for claims and dollars since 1986;
   period range chart with its data table; state table sortable, small cells greyed, period
