@@ -11,8 +11,9 @@ with the summary lines and the last ~10 KB of the log as the body. HC_RID (optio
 `?rid=` so start and finish pair up (healthchecks.io then reports the run's duration).
 
 Each request has a 10 s timeout and up to 3 retries (HC_RETRY_DELAY seconds apart, default 2).
-It ALWAYS exits 0: a monitoring outage must never fail the job. The URL is never printed (anyone
-who has it can ping the check).
+It ALWAYS exits 0: a monitoring outage must never fail the job. Each ping that gets through logs one
+line ("hc-ping: start sent", "hc-ping: success sent", "hc-ping: fail sent"); a failed one logs
+"hc-ping: <path> ping failed (...)". The URL is never printed (anyone who has it can ping the check).
 
 Standard library only, run by the system python3, so it still reports when the ETL's venv or
 code is broken.
@@ -103,7 +104,8 @@ def main(argv: list[str]) -> int:
     try:
         suffix, body = build(argv)
         delay = float(os.environ.get("HC_RETRY_DELAY", "2"))
-        ping(base, suffix, body, os.environ.get("HC_RID") or None, delay)
+        if ping(base, suffix, body, os.environ.get("HC_RID") or None, delay):
+            print(f"hc-ping: {argv[0]} sent", file=sys.stderr)  # one journal line; never the URL
     except Exception as e:  # noqa: BLE001 - never fail the job
         print(f"hc-ping: {e}", file=sys.stderr)
     return 0
