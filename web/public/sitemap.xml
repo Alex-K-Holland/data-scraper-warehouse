@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The site's pages. Declaration pages (/disasters/<number>) are reached from /disasters; they
+     are not listed, because the list changes with the data and this file is static. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://floods.alexkholland.dev/</loc></url>
+  <url><loc>https://floods.alexkholland.dev/map</loc></url>
+  <url><loc>https://floods.alexkholland.dev/disasters</loc></url>
+  <url><loc>https://floods.alexkholland.dev/undeclared-floods</loc></url>
+  <url><loc>https://floods.alexkholland.dev/methodology</loc></url>
+</urlset>

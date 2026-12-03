@@ -42,7 +42,7 @@ import {
 } from "../lib/countyYear";
 import { formatCount, formatDate, formatPctRange, formatUSDCompact, formatYearRange } from "../lib/format";
 import { STATE_FIPS, loadGeo } from "../lib/geo";
-import { useTitle } from "../lib/site";
+import { usePageMeta } from "../lib/site";
 
 const MAPPED_STATES = new Set(Object.values(STATE_FIPS));
 const PLAY_MS = 1200;
@@ -183,7 +183,11 @@ function OpenPeriodNote({ period, rows, latest }: { period: PeriodInfo; rows: Co
 }
 
 export function MapPage() {
-  useTitle("Map");
+  usePageMeta({
+    title: "Map",
+    description:
+      "County map of NFIP flood claims outside federally declared flood disasters since 1986: share of claims (lower and upper bound), claims and dollars, by period or single year.",
+  });
   const index = useData("cy-index", () => data.countyYearIndex());
   const counties = useData("counties", () => data.counties());
   const geo = useData("geo", () => loadGeo());

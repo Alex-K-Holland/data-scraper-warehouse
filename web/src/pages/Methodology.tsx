@@ -1,11 +1,15 @@
 import { Link } from "react-router";
 import { LagBasis, LagSentence } from "../components/DeclarationLag";
-import { useTitle } from "../lib/site";
+import { AUTHOR, REPO_PUBLIC, REPO_URL, usePageMeta } from "../lib/site";
 
 // Drafted from the project's methodology notes (2026-11-30 snapshot). Figures quoted here are
 // fixed text; the live numbers are on the home page.
 export function Methodology() {
-  useTitle("Methodology");
+  usePageMeta({
+    title: "Methodology",
+    description:
+      "How NFIP claims are matched to FEMA flood declarations: which declarations count, the 1986 cutoff, lower and upper bounds, designation gaps and known limitations.",
+  });
   return (
     <article className="prose">
       <h1>Methodology</h1>
@@ -28,6 +32,7 @@ export function Methodology() {
           <li><a href="#sensitivity">Sensitivity</a></li>
           <li><a href="#presentation">Presentation rules</a></li>
           <li><a href="#limitations">Known limitations</a></li>
+          {REPO_PUBLIC && <li><a href="#about">About this site</a></li>}
         </ol>
       </nav>
 
@@ -238,6 +243,22 @@ export function Methodology() {
         declaration date in FEMA's data, so how late counties are added cannot be measured; it adds
         to the lag. The map notes the effect for the latest year and the open period.
       </p>
+
+      {REPO_PUBLIC && (
+        <>
+          <h2 id="about">11. About this site</h2>
+          <p>
+            Built by {AUTHOR} as an independent data-engineering project. FEMA's data is loaded
+            nightly into a self-hosted PostgreSQL warehouse, modeled and checked there, and
+            published as static files to this site (AWS S3 and CloudFront, set up with Terraform).
+            The code, the SQL behind every figure and the design notes are on{" "}
+            <a href={REPO_URL}>GitHub</a>. It was built with an AI assistant (Claude) under
+            written guardrails and human review; how that worked, with examples of what review
+            caught, is in{" "}
+            <a href={`${REPO_URL}/blob/main/docs/how-it-was-built.md`}>How it was built</a>.
+          </p>
+        </>
+      )}
     </article>
   );
 }

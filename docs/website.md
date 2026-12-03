@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-02):** M0–M3 merged (M2 #6, M3 #7), export hardening merged (#8), pre-launch fixes merged (#9); M4 (map, disasters, undeclared floods) in review on `phase3/m4-explore`. The nightly export runs on CT 220 (`DW_EXPORT_ENABLED=true`); the live run is `20261202T012427Z-e39`. `https://floods.alexkholland.dev` still serves the placeholder page: the app is not deployed yet.
+**Status (2026-12-02):** M0–M4 merged and live at `https://floods.alexkholland.dev` (site deployed from `e10841e`; nightly export on CT 220, live run `20261202T215430Z-e49`). M5 (polish and publish: meta tags, Lighthouse fixes, README, decisions, CI, license) in review on `phase3/m5-publish`; the repository is still private.
 
 ## Architecture (planned)
 ```
@@ -175,7 +175,7 @@ Vitest; Observable Plot for charts. Runbook: [`web/README.md`](../web/README.md)
   period range chart with its data table; state table sortable, small cells greyed, period
   selector; "how to read this"), Methodology (from the vault note), the M4 pages (below; nav
   links behind `SHOW_M4_PAGES` in `web/src/lib/site.ts`, now true); 404 page. Footer: data date from the manifest, FEMA attribution
-  and disclaimer, byline. The GitHub link appears once `GITHUB_URL` is set (M5).
+  and disclaimer, byline. The GitHub link appears once `REPO_PUBLIC` is true (`web/src/lib/site.ts`, M5).
 - **Build (2026-12-01):** main chunk 346 KB (109 KB gzipped), chart chunk (Plot + d3, lazy)
   277 KB (93 KB gzipped), CSS 5 KB.
 - **CSP finding:** the production CSP needs **no relaxation**. Observable Plot appends a
@@ -253,6 +253,37 @@ data). The 2020-26 headline includes it: lower/upper 20.71 / 22.99% of claims (2
 17.89 / 20.08%; 2020–25: 19.23 / 21.41%), dollars 7.52 / 8.25% — the "(to date)" label covers it,
 and later declarations would lower it within the ±2.0 pt open-period tolerance.
 
+## M5: polish and publish
+- **Meta:** per-route title, description, canonical URL and `noindex` for unknown routes
+  (`usePageMeta`); static Open Graph / Twitter card tags in `index.html` with a 1200×630
+  `og-image.png`; `robots.txt` and `sitemap.xml`; a not-found page with links to every section.
+  All static files, so the CSP is unchanged (`npm run csp-check` clean).
+- **Lighthouse** (13.7, local production build with production headers, 2026-12-02), before →
+  after, performance (accessibility, best practices and SEO were 100 / 100 / 91 → 100 / 100 / 100
+  everywhere; SEO's missing `robots.txt`):
+
+  | route | mobile | desktop |
+  |---|--:|--:|
+  | `/` | 86 → 97 | 76 → 100 |
+  | `/map` | 59 → 59 | 74 → 92 |
+  | `/disasters` | 86 → 88 | 76 → 100 |
+  | `/disasters/4332` | 63 → 77 | 75 → 99 |
+  | `/undeclared-floods` | 61 → 75 | 68 → 92 |
+  | `/methodology` | 100 → 100 | 100 → 100 |
+
+  The fix was layout shift (CLS up to 0.98): the footer was pushed below the fold when a page's
+  data replaced "Loading…" (`main { min-height: 100vh }`), and the declaration map now reserves
+  its space. Not fixed (not cheap): mobile LCP/TBT on `/map` (842 KB county geometry, parsed on
+  the main thread) and `/undeclared-floods` (`events.json`, 1.2 MB raw / 195 KB gzipped, before
+  the first rows render), measured under Lighthouse's simulated slow 4G.
+- **Repo:** README rewrite, [`decisions.md`](decisions.md), [`how-it-was-built.md`](how-it-was-built.md),
+  [`dev-brain/`](dev-brain/README.md) (curated copies of the design notes), MIT `LICENSE`,
+  GitHub Actions CI (ruff, pytest, web lint/typecheck/test/build, gitleaks; actions pinned by
+  SHA; no cloud credentials), `infra/local/bootstrap.sql` and `npm run data:live` for running
+  without the homelab.
+- **Public flag:** `REPO_PUBLIC` in `web/src/lib/site.ts` (false) gates the footer's GitHub link
+  and the Methodology "About" section. Flip it, then deploy, after the repository is public.
+
 ## Milestones
 | | Scope |
 |---|---|
@@ -261,7 +292,7 @@ and later declarations would lower it within the ±2.0 pt open-period tolerance.
 | M2 | Export step: mart → static files → S3 |
 | M3 | React skeleton + headline + methodology page |
 | M4 | Map, state/county drill-down, events list (PR `phase3/m4-explore`) |
-| M5 | Polish + public repo |
+| M5 | Polish + public repo (PR `phase3/m5-publish`) |
 
 ## Open decisions
 - Data access: static export only, or an API over `mart` as `analyst_ro` for drill-down.
