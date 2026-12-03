@@ -1,9 +1,12 @@
 # web/ — public website (React SPA)
 
-**Status: M4 (2026-12-02, PR open).** Vite + React + TypeScript + React Router; home page with
-the headline, county map (`/map`), flood declarations (`/disasters`, `/disasters/:number`),
-undeclared flood events (`/undeclared-floods`), methodology. `SHOW_M4_PAGES` in
-`src/lib/site.ts` hides the three M4 nav links if set to false (routes stay). Not deployed yet. Design: [`docs/website.md`](../docs/website.md).
+**Status: live at https://floods.alexkholland.dev (M4 deployed 2026-12-02; M5 polish in review).**
+Vite + React + TypeScript + React Router; home page with the headline, county map (`/map`),
+flood declarations (`/disasters`, `/disasters/:number`), undeclared flood events
+(`/undeclared-floods`), methodology, and a not-found page. `SHOW_M4_PAGES` in `src/lib/site.ts`
+hides the three M4 nav links if set to false (routes stay); `REPO_PUBLIC` shows the footer's
+GitHub link and the Methodology "About" section once the repository is public. Design:
+[`docs/website.md`](../docs/website.md).
 
 A static single-page app that reads the published export of the warehouse's `mart` views
 (`/data/manifest.json`, then `/data/<run_id>/…`); the browser never talks to the database.
@@ -11,7 +14,9 @@ A static single-page app that reads the published export of the warehouse's `mar
 ## Develop
 ```bash
 npm install
-# a local export, served by Vite at /data (dev and preview):
+# data served by Vite at /data (dev and preview), either the live site's published export:
+npm run data:live                     # -> ../.data-export, every file sha256-checked
+# or a local export from a warehouse:
 (cd .. && PGUSER=analyst_ro dw-etl export --dest "file://$PWD/.data-export")   # or DATA_DIR=/path
 npm run dev
 ```
@@ -24,6 +29,7 @@ npm run dev
 | `npm test` | Vitest (data client, formatting, headline derivations) |
 | `npm run lint` / `typecheck` | ESLint / TypeScript |
 | `npm run csp-check -- http://localhost:4173 / /methodology /map …` | headless Chrome against `preview`: fails on console errors, CSP violations or failed requests (also hovers the chart or map) |
+| `npm run data:live [-- --dest DIR --base URL]` | downloads the current published run (manifest, then every file listed in the run manifest, sha256-checked) into `../.data-export` |
 | `npm run a11y -- http://localhost:4173 [--shots .review]` | axe-core (WCAG 2.2 A/AA + best practice) on every route, light and dark, 375 px and 1280 px, plus page overflow and a keyboard drive of the map and slider (playwright-core with the system Chrome; `CHROME=` overrides). `--shots` saves full-page screenshots to the git-ignored `web/.review/` |
 
 ## Layout
@@ -77,6 +83,19 @@ npm run dev
   `/map?view=year&year=2017`, plus `&metric=lower|upper|claims|dollars&county=48201`; the disasters
   and events filters and sorts are in the query string too.
 
+## Meta and discoverability
+- `index.html` has the static defaults that crawlers and link previews read: title, description,
+  canonical link, Open Graph and Twitter card tags with `public/og-image.png` (1200×630, the
+  multi-year map with the headline range; regenerate it when the headline moves).
+- `usePageMeta()` (`src/lib/site.ts`) updates the title, description, canonical URL (path only,
+  no query), `og:*`/`twitter:*` and a `robots: noindex` for unknown routes and declaration
+  numbers on every navigation. `site.test.ts` checks that `index.html` matches the defaults.
+- `public/robots.txt` (allow all, sitemap) and `public/sitemap.xml` (the five pages; declaration
+  pages are reached from `/disasters`).
+- **Layout stability:** `<main>` has `min-height: 100vh`, so the footer starts below the first
+  screen and is not pushed down when a page's data arrives; the declaration page reserves the
+  map's space (`.map-pending`) while it loads.
+
 ## Rules
 - **CSP is `'self'` only** (no inline scripts or `<style>`, no external fonts, CDNs or APIs). Plot
   appends a `<style>` element to each chart; `stripPlotStyles` removes it before the SVG is
@@ -89,7 +108,7 @@ npm run dev
   `npm run a11y` passes with 0 axe violations. Plot's per-mark `<g aria-label>` is removed
   (`tidyPlotAria`), the chart svg is `role="img"` with its own label.
 
-## Deploy (manual; not run yet)
+## Deploy (manual, from the workstation)
 `scripts/deploy.sh [--dry-run] [--profile alex] [--bucket NAME] [--skip-build]`: lint, test,
 build, then upload to `s3://floods-site-<account_id>/site/`: hashed `assets/` immutable
 (1 year), other files 1 hour, `index.html` last with `max-age=60`. Old assets are kept, so open

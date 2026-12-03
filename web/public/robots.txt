@@ -1,0 +1,5 @@
+# Flood claims outside declared disasters: everything is public; the data files are linked from the pages.
+User-agent: *
+Allow: /
+
+Sitemap: https://floods.alexkholland.dev/sitemap.xml

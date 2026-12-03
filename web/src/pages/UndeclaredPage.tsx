@@ -8,14 +8,18 @@ import { useData } from "../data/useData";
 import { disasterRecords, type DisasterRec } from "../lib/disasters";
 import { eventRecords, filterEvents, formatGap, gapSide, sortEvents, type EventSort } from "../lib/events";
 import { formatCount, formatUSD, formatUSDCompact } from "../lib/format";
-import { useTitle } from "../lib/site";
+import { usePageMeta } from "../lib/site";
 import { stateName } from "../lib/states";
 
 const PAGE = 50;
 const SORTS: EventSort[] = ["claims", "paid", "avg_paid", "loss_date", "gap_days"];
 
 export function UndeclaredPage() {
-  useTitle("Undeclared floods");
+  usePageMeta({
+    title: "Undeclared floods",
+    description:
+      "Local floods FEMA never declared: days with at least ten NFIP flood claims in one county and no declared flood disaster in the state, with the nearest county declaration.",
+  });
   const ev = useData("events", () => data.events());
   const counties = useData("counties", () => data.counties());
   const idx = useData("disasters-index", () => data.disastersIndex());

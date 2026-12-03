@@ -13,14 +13,18 @@ import {
   type DisasterSort,
 } from "../lib/disasters";
 import { formatCount, formatUSDCompact } from "../lib/format";
-import { useTitle } from "../lib/site";
+import { usePageMeta } from "../lib/site";
 import { stateName } from "../lib/states";
 
 const PAGE = 50;
 const SORTS: DisasterSort[] = ["claims", "total_paid", "declaration_date", "disaster_number"];
 
 export function DisastersPage() {
-  useTitle("Disasters");
+  usePageMeta({
+    title: "Disasters",
+    description:
+      "FEMA flood disaster declarations with the NFIP claims and dollars matched to each, searchable by number, title and state, and why each counts as a flood disaster.",
+  });
   const idx = useData("disasters-index", () => data.disastersIndex());
   const [params, setParams] = useSearchParams();
   const ids = { q: useId(), state: useId(), type: useId(), year: useId(), cap: useId() };

@@ -8,7 +8,7 @@ import { binOf, countyLabel, makeBins } from "../lib/countyYear";
 import { TYPE_LABEL, disasterCounties, disasterRecords, femaUrl, incidentPeriod, relevanceLabel } from "../lib/disasters";
 import { formatCount, formatDate, formatUSD, formatUSDCompact } from "../lib/format";
 import { STATE_FIPS, loadGeo } from "../lib/geo";
-import { useTitle } from "../lib/site";
+import { usePageMeta } from "../lib/site";
 import { stateName } from "../lib/states";
 
 export function DisasterDetail() {
@@ -20,7 +20,14 @@ export function DisasterDetail() {
     () => (idx.state === "ready" && valid ? disasterRecords(idx.value).find((d) => d.disaster_number === n) : undefined),
     [idx, n, valid],
   );
-  useTitle(rec ? `${rec.declaration_string}: ${rec.title}` : `Declaration ${number ?? ""}`);
+  usePageMeta({
+    title: rec ? `${rec.declaration_string}: ${rec.title}` : `Declaration ${number ?? ""}`,
+    description: rec
+      ? `NFIP flood claims matched to FEMA declaration ${rec.declaration_string} (${rec.title}), by county.`
+      : undefined,
+    // Unknown numbers (and the moment before the index loads) stay out of search indexes.
+    noindex: !rec && (idx.state !== "loading" || !valid),
+  });
   const file = useData(`disaster-${n}-${rec ? rec.claims : "?"}`, () => (rec && rec.claims > 0 ? data.disaster(n) : Promise.resolve(null)));
   const counties = useData("counties", () => data.counties());
   const geo = useData("geo", () => loadGeo());
@@ -111,6 +118,10 @@ export function DisasterDetail() {
                 <figcaption>Counties of {stateCodes.map(stateName).join(", ")} shaded by matched claims; the table below lists every county.</figcaption>
               </figure>
             </>
+          )}
+          {statesShown.size > 0 && (geo.state === "loading" || file.state === "loading") && (
+            // Keeps the map's place while the geometry and county data load (no layout shift).
+            <div className="map-pending" aria-hidden="true" />
           )}
           {statesShown.size === 0 && <p className="note">{stateName(rec.state_code)} is not on the county map; see the table.</p>}
           {rows.length > 0 && counties.state === "ready" && (

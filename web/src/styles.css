@@ -91,6 +91,9 @@ body {
 }
 main {
   flex: 1;
+  /* The footer starts below the first screen, so it is not pushed down (a layout shift) when a
+     page's data arrives after the "Loading…" placeholder. */
+  min-height: 100vh;
 }
 /* Focus is moved to <main> programmatically on navigation; it is not an interactive control. */
 main:focus,
@@ -716,4 +719,18 @@ input[type="search"] {
   color: var(--text-secondary);
   white-space: nowrap;
   vertical-align: 0.1em;
+}
+/* Long unbroken strings (a mistyped URL on the 404 page) wrap instead of widening the page. */
+.break {
+  overflow-wrap: anywhere;
+}
+/* Placeholder for a declaration's map while it loads: legend (~3.4rem) + a roughly square map. */
+.map-pending {
+  max-width: 44rem;
+  margin: 0 0 1rem;
+}
+.map-pending::before {
+  content: "";
+  display: block;
+  padding-top: calc(100% + 3.4rem);
 }

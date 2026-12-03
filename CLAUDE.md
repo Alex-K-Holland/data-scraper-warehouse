@@ -8,12 +8,13 @@ This repo (`~/Projects/data-scraper-warehouse`) is the working directory: all co
 
 ## Repo Layout
 - `docs/` — technical documentation (`architecture.md`: infra, network, roles, schema, backups, gotchas).
-- `infra/` — infrastructure config: homelab hosts (`bin/`, `systemd/`) and the website's Terraform (`infra/aws/`, Phase 3).
+- `infra/` — infrastructure config: homelab hosts (`bin/`, `systemd/`), the website's Terraform (`infra/aws/`, Phase 3) and a local-dev database bootstrap (`infra/local/`).
 - `migrations/` — SQL migrations, applied as `dw_migrator`.
 - `src/dw_etl/` — Python ETL package (extract → staging → core → mart; `export/`: mart → static JSON for the website).
 - `tests/` — pytest suite.
 - `web/` — public website (React SPA, Phase 3); `docs/website.md` is its design doc.
 - `analytics/` — read-only analysis SQL (`diagnostics/`, `headline/`) and saved results.
+- `.github/workflows/` — CI (ruff, pytest, web lint/typecheck/test/build, gitleaks); actions pinned by SHA, no cloud credentials.
 - `.githooks/` — versioned git hooks (`pre-commit`: gitleaks scan of staged changes); enable with `git config core.hooksPath .githooks`.
 
 ## Primary Directives for Claude
