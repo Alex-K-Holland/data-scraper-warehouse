@@ -81,6 +81,7 @@ source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
   - [ ] Owner: review + merge #13 and #14; deploy the site (`web/scripts/deploy.sh`); deploy `main` to CT 220 for the hc-ping lines (`git archive HEAD | ssh root@192.168.1.22 'tar -x -C /opt/etl/app && chown -R etl:etl /opt/etl/app'`)
   - [ ] Owner: confirm the MIT licence choice; decide on the personal email in the 12 GitHub-web merge commits (keep, or GitHub "Keep my email private" for future merges)
   - [ ] Owner: make the repo public, then set `REPO_PUBLIC = true` in `web/src/lib/site.ts` and deploy; check the CI badge/run on the public repo
+  - [x] CI green on #14 (run 47022064550)
   - [ ] Optional: branch protection on `main` (require CI) once public
 - [x] Decide how deploys run under the SCP → manual `web/scripts/deploy.sh` from the workstation (profile `alex`)
 
