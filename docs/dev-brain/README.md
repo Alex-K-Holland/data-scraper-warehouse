@@ -7,7 +7,7 @@ phase or investigation, and logs of the decisions made while the owner was away 
 technical docs. The vault holds the reasoning: what was checked, what was found, and why each
 call was made.
 
-These are **copies taken on 2026-12-02**. They are not kept in sync with the vault, and later
+These are **copies taken on 2026-12-02** (tasks.md refreshed on 2026-12-03). They are not kept in sync with the vault, and later
 changes are not reflected here. Where a note and the repo disagree, the repo
 ([architecture.md](../architecture.md), [website.md](../website.md),
 [decisions.md](../decisions.md)) is current.

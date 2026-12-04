@@ -1,6 +1,6 @@
 ---
 title: "Task backlog (tasks.md)"
-snapshot: 2026-12-02
+snapshot: 2026-12-03
 source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
 ---
 
@@ -12,7 +12,7 @@ source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
 - [x] Fix backup path (2026-11-25): `truenas-dw` NFS registered on the host and bind-mounted into both CTs; verified with `findmnt` + write tests (CT 210 `/mnt/backups`, CT 220 `/mnt/raw`). Cause: `pvesm add` failed silently on day 1 (placeholder export path); always check `pvesm status` and `findmnt`
 - [x] Move pg_dump to 06:00 UTC, after the 03:30 UTC ETL (2026-11-25)
 - [x] Check the 2026-11-26 06:00 UTC dump + test restore (2026-11-26): 461 MiB, restored into scratch db `dw_restore_test` in 4m41s, no errors; row counts of all `core` tables, `meta.etl_runs` and `staging.openfema_raw` match `dw` exactly; scratch db dropped. Command in [architecture](../architecture.md) → Backups
-- [ ] Confirm/create weekly vzdump job for pool `dw` (none in the last 40 node tasks, 2026-11-25)
+- [ ] Weekly vzdump of pool `dw`: checked read-only 2026-12-03. The node's task log has two vzdump tasks, both `OK` as root@pam: 2026-11-26 17:30 UTC (60 s; a Wednesday, probably manual) and 2026-11-29 10:00 UTC (67 s; a Sunday, probably the scheduled job). But **no backup archives are listed** on `truenas-dw` or `local`, the only storages with `backup` content; the API token can list content (`local` shows its template). Not closed: on the host, check `/etc/pve/jobs.cfg`, the 2026-11-29 task log and `ls -la /mnt/pve/truenas-dw/dump/`. Possible causes: the job selects no guests in pool `dw`, it writes elsewhere, or the token can't audit `truenas-dw`
 - [x] Choose the data source (USASpending.gov was only an example) + log it in `scraping-targets.md` → OpenFEMA (2026-11-25)
 - [x] Design its star schema; write migrations for `staging`/`core`/`mart` as `dw_migrator` (start with `SET ROLE dw_owner;`) → V001, V002
 - [x] Expand `ScrapedRecord` in `warehouse/models.py` to match the staging schema; wire up SQLAlchemy/psycopg to `dw` → superseded by `src/dw_etl/models.py`
@@ -21,14 +21,13 @@ source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
 - [x] Claims backfill finished 2026-11-25 22:23 UTC (run 10): 2,731,064 staging rows, 0 rejects; transform run 13 success, 5m47s
 - [x] Claims with null `countyCode` → mapped to the statewide `dim_location` row (2026-11-25, transform run 14): 45,985 claims newly located; `69000` (MP) statewide row created. Statewide claims are not matched to disasters. Run 14's `rows_loaded` 45,986 = those 45,985 fact updates + the 1 `dim_location` insert; the other 16,441 of the 62,426 county-less claims are state `UN`
 - [x] 16,441 claims with state `UN` had no location → Unknown member `00000` (`UN`, `Unknown`) via V004 (applied 2026-11-26 17:17 UTC); `fct_nfip_claim.location_key` now NOT NULL; transform 18 (forced) changed 0 rows. Verified 2026-11-26: mart national total = `sum(total_paid)` of `fct_nfip_claim` = $89,990,038,937.60 over 2,731,064 claims (`00000`: 16,441 claims, $81,876,987.08)
-- [ ] Decide whether statewide (`000`) declarations should match county claims
+- [x] Statewide (`000`) declarations → **not matched** to county claims (decided; statewide records also cover tribal areas). Documented in [methodology §3](https://floods.alexkholland.dev/methodology#matching) and [Methodology](methodology.md)
 - [x] Prune guard now compares against the previous snapshot's size (`params.snapshot_rows`, ≥95%); refusal logs a warning and keeps rows (2026-11-25)
 - [x] Nightly transform skips (logs `status='skipped'`) when no ingestion run changed staging since the last successful transform; `transform --force` overrides (2026-11-26)
 - [x] Apply migration V003 (allows `skipped` in `meta.etl_runs.status`) to `dw`, THEN deploy the new code to CT 220 (2026-11-26): V003 applied 17:08 UTC; `c53dd53` deployed to `/opt/etl/app`, `transform --help` shows `--force`
 - [x] `dw-etl` wrapper for manual runs (2026-11-26): `7d8f743` deployed, installed as root-owned `/usr/local/bin/dw-etl`; loads `/etc/dw-etl.env`, runs as `etl` with `HOME=/home/etl`; `dw-etl-daily.sh` uses it. Verified: `ssh root@CT220 dw-etl transform` logged run 19 `skipped` (`since_run` 18)
-- [ ] Check the 2026-11-27 03:30 UTC nightly run: first run of `dw-etl-daily.sh` through the wrapper; unless OpenFEMA published new data, both ingestions load 0 and the transform logs `skipped` with `params.since_run` = 18
-- [ ] Check the first monthly claims reload prunes the old snapshot as designed (untested against a real reload). The first reload falls back to "rows held before the run" because run 10 predates `snapshot_rows`
-- [ ] If a full load fails after inserting rows from a new snapshot (e.g. mid-run reload), the leftover rows inflate the prune baseline and the next reload may refuse to prune: clean them up by hand if `prune_refused` appears
+- [x] Check the 2026-11-27 03:30 UTC nightly run (verified 2026-12-03 in `meta.etl_runs`): runs 20/21 success (3 declarations changed, 0 claims), so transform 22 ran (success, 333 s) instead of skipping, as designed
+- [ ] Check the first monthly claims reload prunes the old snapshot as designed (untested against a real reload). Due at the next FEMA claims republish, around mid-December 2026. The first reload falls back to "rows held before the run" because run 10 predates `snapshot_rows`
 - [x] Phase 2: match audit (2026-11-30) → [Match Audit 2026-11-30](match-audit-2026-11-30.md). Read-only as `analyst_ro`; queries in repo `analytics/diagnostics/` (commit `7483f65`, merged to `main` via PR #1). Current matching used all types: 146,509 claims / $8.49B on COVID (Biological) DRs, 110,653 of them displacing a non-Biological candidate; 2020–23 match rate 95.8% vs 72.7% water-only DR/EM
 - [x] Decide: restrict matching to water-related DR/EM via core.ref_incident_type, then fix in 04_fct_nfip_claim.sql + re-run --force → decided and implemented 2026-11-30, see [Flood-Relevant Matching Fix](flood-relevant-matching-fix.md): DR/EM with a water incident type or a flood term in the title (regex extended the same day: seismic waves, ice jams, snow melt, coastal storm, typhoon, hurricane, tropical storm, levees; not "heavy rain"). V005 + 02/04 transforms + integration tests (`dcdf486`, `613936e`). Unknown incident types fail the transform until a migration classifies them
 - [x] Deploy fix + transform --force + verify (2026-11-30): V005 applied as `dw_migrator`; `613936e` deployed to CT 220; transform run 32 success (5m37s, 2,781 declarations re-flagged, 154,387 claims re-matched). Verified as `analyst_ro`: 2,731,064 claims / $89,990,038,937.60 unchanged, mart reconciles; matched 1,811,510 = dry run exactly (66.3% of claims, 90.2% of $; was 67.9% / 91.2%); 0 matched to non-flood-relevant, Biological or FM; 2020 = 53.3%; every period equals the dry run
@@ -43,12 +42,10 @@ source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
 - [x] V008: gap flags read `v_designation_gaps` once per MV (`WITH g AS MATERIALIZED` + LEFT JOIN) (2026-11-30): applied in 9 s; transform run 35 success in 5m53s (run 34: 16m37s); refreshes 6.2 / 3.6 / 3.8 / 1.9 s (were 401 / 67 s for the two gap MVs); MV contents byte-identical (md5 over full contents), prod checks 8/8
 - [x] Methodology note (every rule and judgment call) → [Methodology](methodology.md)
 - [x] [PR #2](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/2) "Phase 2 analytics: headline, website marts, match refinements" merged + `main` deployed (2026-11-30): merge commit `c7cc1ed` (parents `3f1d72a` + `ea4ba60`); tree = running `ea4ba60`, so redeployed without `--force`: all 50 files hash-identical, wrapper unchanged, `dw-etl --help` OK. Branch `analytics/headline` deleted locally and on origin
-- [ ] Check the 2026-12-01 03:30 UTC nightly run: first scheduled transform with the mart refresh (if staging changed; otherwise it logs `skipped` and does not refresh). If it runs: expect ~6 min and every MV refresh < 15 s in `params.mart_refresh_s`
+- [x] Check the 2026-12-01 03:30 UTC nightly run (verified 2026-12-03): runs 36/37 success with 0 changes; transform 38 `skipped` (`since_run` 35), so no refresh. The refresh timings were seen in transform 48 on 2026-12-02 instead
 - [x] M4 polish, [PR #12](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/12) merged `e10841e`, deployed 2026-12-02 (rollback copy `web/.deploy-history/20261202T171945Z-e10841e/`; web only, no re-export): undeclared-floods gap/pre-1986 tags, 'Days to nearest declaration', Top-20 ≥ 100 claims for periods, 'Not on the map' retitle, site-wide range rule, nowrap declaration codes.
 - [x] Alerting for failed ETL runs → healthchecks.io dead-man's switch, [PR #10](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/10) merged `461a969` (2026-12-02), deployed to CT 220. Check created (cron `30 3 * * *` UTC, 1 h grace) and `HC_PING_URL` added to `/etc/dw-etl.env` (root:etl 0640; the URL is not recorded here) on 2026-12-02. A manual run at 21:44 UTC exited 0 with no ping errors and published export `20261202T215430Z-e49`. Owner to confirm both pings in the dashboard
 - [x] Add CI → `.github/workflows/ci.yml` in [PR #14](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/14) (2026-12-02): ruff + pytest (DB tests skip), web lint/typecheck/test/build, gitleaks full history; SHA-pinned actions, no cloud credentials. mypy not added (no mypy config/baseline yet)
-- [ ] Optional: pg_hba entry for Tailscale subnet router's LAN IP
-- [ ] Optional: Proxmox firewall (add datacenter allow rule for 8006/22 from workstation first)
 
 ## Phase 3 — Website ([Phase 3 - Website](phase-3-website.md), account: [AWS Account](aws-account.md))
 - [x] M0 scaffolding + guardrails → [PR #3](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/3) merged (`9b8ba61`, 2026-11-30)
@@ -67,23 +64,27 @@ source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
 - [x] M3 web skeleton + headline + methodology → [PR #7](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/7) merged `1ac0736` (2026-12-01). CSP needs no change (Plot `<style>` stripped; csp-check clean)
 - [x] Merge PR #6, retarget PR #7 to `main`, merge it (2026-12-01): #6 → `bbaac97`, #7 → `1ac0736` (merge commits); branches deleted locally and on origin
 - [x] Web pre-launch fixes → [PR #9](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/9) merged `d48ee3b` (2026-12-01): lead dollars = $87.5B paid on placed claims; methodology §6 same-day wording (0% 1986–91, ≤ 11%/yr after, 2.5% overall); M4 nav hidden (`SHOW_M4_PAGES`); state table ranges + "< 1,000 claims" toggle; byline; "2020–26 (to date)". [Methodology](methodology.md) note updated to match
-- [ ] Deploy the site: `web/scripts/deploy.sh --dry-run`, then for real (profile `alex`); check the console on floods.alexkholland.dev
+- [x] Deploy the site: `web/scripts/deploy.sh --dry-run`, then for real. Done several times; the latest is 2026-12-03 from `b6ca26e` (live checks clean)
 - [x] Export hardening → [PR #8](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/8) merged `af1bf50` (2026-12-01): headline tolerance vs the last published export (ALL/ALL & closed periods ±0.5 pt, 2020-26 ±2.0 pt, claims drop ≤ 1%; exit 3 + `headline_diff` in etl_runs; `--accept-headline-change`), slim public manifest (543 B) + `data/<run_id>/manifest.json` + `public-manifest.json`; website.md status line fixed
 - [x] Create the `dw-etl-exporter` access key (2026-12-02 01:24 UTC; 1 active key) → written straight into `/etc/dw-etl.env` on CT 220, now root:etl 0640 (was root:root 0644 with no secrets in it). See [AWS Account](aws-account.md)
 - [x] pg_hba: `hostssl dw analyst_ro 192.168.1.22/32 scram-sha-256` on CT 210 (matches the existing hostssl lines; reloaded, 0 rule errors); `analyst_ro` in `~etl/.pgpass`; `docs/architecture.md` updated (2026-12-01)
 - [x] Deploy `main` (`af1bf50`) to CT 220 + `pip install` (jsonschema, boto3); `export --dry-run` OK, `--force` → run `20261202T012427Z-e39` live via CloudFront; `DW_EXPORT_ENABLED=true` (2026-12-01)
 - [ ] **Rotate the `dw-etl-exporter` access key by 2027-03-02** (90 days)
 - [x] Check the 2026-12-02 03:30 UTC nightly (2026-12-02): runs 41/42 success (0 changed), transform 43 skipped (since 35), export 44 skipped ("no new transform"); unit exit 0; live run `20261202T012427Z-e39`
-- [ ] When the nightly export fails with exit 3: review `params.headline_diff` in `meta.etl_runs`, then `dw-etl export --accept-headline-change` on CT 220
 - [x] Deleted `/etc/dw-etl.env.bak-20261201` (CT 220) and `/etc/postgresql/17/main/pg_hba.conf.bak-20261201` (CT 210) (2026-12-02, authorized)
-- [ ] M4 map, disasters, undeclared floods → [PR #11](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/11) merged `fb94f52` (2026-12-02); main deployed to CT 220 (incl. #10's nightly script, no HC_PING_URL yet) and `dw-etl export --force` published run `20261202T162248Z-e45` (with county_period/* and declaration_lag.json). Site deployed 2026-12-02 (`fb94f52`; rollback copy in `web/.deploy-history/20261202T165935Z-fb94f52/`); live CSP check clean on 8 routes.
-- [ ] M5 polish + public repo → [PR #13](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/13) "fix: data-as-of date" (stale-tab manifest + hc-ping journal lines) and [PR #14](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/14) (meta/OG/robots/sitemap/404, Lighthouse CLS fix, README, decisions.md, how-it-was-built.md, docs/dev-brain, MIT LICENSE, CI, `REPO_PUBLIC` flag), both open (2026-12-02). History audit clean (gitleaks + trufflehog 0 findings; no account ID / ping URL in history). See [Phase 3 - Website](phase-3-website.md) → M5
-  - [ ] Owner: review + merge #13 and #14; deploy the site (`web/scripts/deploy.sh`); deploy `main` to CT 220 for the hc-ping lines (`git archive HEAD | ssh root@192.168.1.22 'tar -x -C /opt/etl/app && chown -R etl:etl /opt/etl/app'`)
-  - [ ] Owner: confirm the MIT licence choice; decide on the personal email in the 12 GitHub-web merge commits (keep, or GitHub "Keep my email private" for future merges)
-  - [ ] Owner: make the repo public, then set `REPO_PUBLIC = true` in `web/src/lib/site.ts` and deploy; check the CI badge/run on the public repo
+- [x] M4 map, disasters, undeclared floods → [PR #11](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/11) merged `fb94f52` (2026-12-02); main deployed to CT 220 (incl. #10's nightly script, no HC_PING_URL yet) and `dw-etl export --force` published run `20261202T162248Z-e45` (with county_period/* and declaration_lag.json). Site deployed 2026-12-02 (`fb94f52`; rollback copy in `web/.deploy-history/20261202T165935Z-fb94f52/`); live CSP check clean on 8 routes.
+- [x] M5 polish + public repo (done 2026-12-03; repo public, site deployed from `b6ca26e`, PR #15 = `REPO_PUBLIC`) → [PR #13](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/13) "fix: data-as-of date" (stale-tab manifest + hc-ping journal lines) and [PR #14](https://github.com/Alex-K-Holland/data-scraper-warehouse/pull/14) (meta/OG/robots/sitemap/404, Lighthouse CLS fix, README, decisions.md, how-it-was-built.md, docs/dev-brain, MIT LICENSE, CI, `REPO_PUBLIC` flag), opened 2026-12-02, merged 2026-12-03. History audit clean (gitleaks + trufflehog 0 findings; no account ID / ping URL in history). See [Phase 3 - Website](phase-3-website.md) → M5
+  - [x] Merge #13 and #14 (2026-12-03); site deployed; main `ac05755` on CT 220 (hc-ping lines from the 2026-12-04 run). Was: review + merge #13 and #14; deploy the site (`web/scripts/deploy.sh`); deploy `main` to CT 220 for the hc-ping lines (`git archive HEAD | ssh root@192.168.1.22 'tar -x -C /opt/etl/app && chown -R etl:etl /opt/etl/app'`)
+  - [x] MIT licence confirmed by the owner (2026-12-03). GitHub email privacy settings changed by the owner (2026-12-03) for future merges; the 15 existing merge commits keep the personal email (no history rewrite).
+  - [x] Repo public (2026-12-03); #15 `REPO_PUBLIC = true` merged and deployed, live-checked. Was: make the repo public, then set `REPO_PUBLIC = true` in `web/src/lib/site.ts` and deploy; check the CI badge/run on the public repo
   - [x] CI green on #14 (run 47022064550)
-  - [ ] Optional: branch protection on `main` (require CI) once public
+  - [x] Branch protection on `main` (2026-12-03): PR required (0 approvals), 3 CI checks required, enforce admins, no force pushes/deletions
+  - [x] hc-ping: the owner verified both pings in the healthchecks.io dashboard (2026-12-03); the check's email alert covers failures, so no separate journal check
 - [x] Decide how deploys run under the SCP → manual `web/scripts/deploy.sh` from the workstation (profile `alex`)
+
+## Runbook (if it happens)
+- **Leftover rows after a failed full load:** if a full load fails after inserting rows from a new snapshot (e.g. mid-run reload), the leftover rows inflate the prune baseline and the next reload may refuse to prune: clean them up by hand if `prune_refused` appears
+- **Nightly export exits 3 (headline outside tolerance):** review `params.headline_diff` in `meta.etl_runs`, then `dw-etl export --accept-headline-change` on CT 220
 
 ## Notes
 - Code lives in `~/Projects/data-scraper-warehouse` (package `dw_etl`); the 2026-11-17 `scraper_warehouse` scaffold is superseded.
@@ -92,3 +93,9 @@ source: Obsidian vault, dev-brain/02-Projects/data-scraper-warehouse/tasks.md
 - `iam simulate-principal-policy` needs `--context-entries ContextKeyName=aws:RequestedRegion,ContextKeyValues=us-east-2,ContextKeyType=string`, otherwise the Region SCP shows every regional action as `explicitDeny` (simulator artifact).
 - `aws login` sessions expire; when a command says "session has expired", run `! aws login --profile alex` (`alex-ro` chains from it).
 - Workstation exports with the `alex` profile need `botocore[crt]` in the venv (`aws login` credential provider).
+
+## Ideas (optional, not planned)
+- pg_hba entry for Tailscale subnet router's LAN IP
+- Proxmox firewall (add datacenter allow rule for 8006/22 from workstation first)
+- Mobile `/map` performance (Lighthouse mobile 59, LCP/TBT): simplify the county geometry, target < 300 KB (now 842 KB), e.g. topology-preserving simplification + coordinate quantization; re-check the map's county outlines and the Lighthouse table in `docs/website.md`
+- Mobile `/undeclared-floods` performance (Lighthouse mobile 75): paginate or split `events.json` (e.g. per period or per state, loaded on demand) so the first view doesn't parse the whole file; schema + reconciliation in the export must follow

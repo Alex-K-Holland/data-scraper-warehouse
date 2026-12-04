@@ -122,7 +122,7 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 - **TrueNAS:** dataset `dw-backups` (subfolders `pgdump/`, `raw/`). It is NFS-shared to `192.168.1.10` only with maproot root, and has daily ZFS snapshots (keep 14).
 - **Proxmox:** storage `truenas-dw` (NFS, `192.168.1.209:/mnt/hdd-pool/dw-backups`) mounted on the host at `/mnt/pve/truenas-dw`, and bind-mounted into both CTs (`pgdump/` -> CT 210 `/mnt/backups`, `raw/` -> CT 220 `/mnt/raw`).
 - **pg_dump:** runs nightly at 06:00 UTC via `/etc/cron.d/dw-pgdump` in CT 210 and writes `-Fc` files to `/mnt/backups/dw_YYYY-MM-DD.dump`, with 14-day retention. A test dump was verified.
-- **vzdump:** a weekly vzdump of pool `dw` to `truenas-dw` is intended, but none has been found in the node's task log (see Open Decisions).
+- **vzdump:** a weekly vzdump of pool `dw` to `truenas-dw` is intended. The node's task log shows vzdump tasks on 2026-11-26 and 2026-11-29 (Sunday), both `OK`, but on 2026-12-03 the API listed no backup archives on `truenas-dw` or `local`. To confirm on the host (see Open Decisions).
 - **Schedule (both containers on UTC):** ETL 03:30, then `pg_dump` 06:00, so each dump includes that night's load. Nothing enforces the ordering: an ETL run longer than 2.5 h would be captured partway.
 
 > [!note] Backup path fixed and verified 2026-11-25
@@ -210,5 +210,5 @@ Healthchecks.io dead-man's switch for the nightly run (optional; added 2026-12-0
 - Tests: `tests/test_healthcheck.py` (fake `dw-etl` via `DW_ETL`, local HTTP server).
 
 ## Open Decisions
-1. **vzdump:** create or confirm the weekly job for pool `dw` (see Backups).
+1. **vzdump:** confirm on the host that the weekly job backs up pool `dw` and that its archives land on `truenas-dw`: `/etc/pve/jobs.cfg`, the job's task log, `/mnt/pve/truenas-dw/dump/` (see Backups).
 2. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
