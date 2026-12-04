@@ -122,7 +122,11 @@ psql "host=192.168.1.21 dbname=dw user=dw_migrator sslmode=require"
 - **TrueNAS:** dataset `dw-backups` (subfolders `pgdump/`, `raw/`). It is NFS-shared to `192.168.1.10` only with maproot root, and has daily ZFS snapshots (keep 14).
 - **Proxmox:** storage `truenas-dw` (NFS, `192.168.1.209:/mnt/hdd-pool/dw-backups`) mounted on the host at `/mnt/pve/truenas-dw`, and bind-mounted into both CTs (`pgdump/` -> CT 210 `/mnt/backups`, `raw/` -> CT 220 `/mnt/raw`).
 - **pg_dump:** runs nightly at 06:00 UTC via `/etc/cron.d/dw-pgdump` in CT 210 and writes `-Fc` files to `/mnt/backups/dw_YYYY-MM-DD.dump`, with 14-day retention. A test dump was verified.
-- **vzdump:** a weekly vzdump of pool `dw` to `truenas-dw` is intended, but none has been found in the node's task log (see Open Decisions).
+- **vzdump:** job `backup-2f2d106e-ab59` backs up pool `dw` (CT 210, CT 220) to `truenas-dw` every Sunday at 05:00 host time (zstd, snapshot mode, keep-weekly=4). It was verified on the host on 2026-12-03:
+  - the 2026-11-29 run finished OK and wrote `vzdump-lxc-210-…tar.zst` (1.33 GB) and `vzdump-lxc-220-…tar.zst` (401 MB);
+  - the 2026-11-26 manual archives were pruned as expected (same ISO week);
+  - the bind mounts (`mp0`) are excluded by design, because their data is already on TrueNAS.
+- **The read-only MCP token can't list backup volumes:** `pve_list_backups` and `pve_storage_content` return nothing for `truenas-dw`, even though the archives exist. Check backups on the host or in the web UI.
 - **Schedule (both containers on UTC):** ETL 03:30, then `pg_dump` 06:00, so each dump includes that night's load. Nothing enforces the ordering: an ETL run longer than 2.5 h would be captured partway.
 
 > [!note] Backup path fixed and verified 2026-11-25
@@ -210,5 +214,5 @@ Healthchecks.io dead-man's switch for the nightly run (optional; added 2026-12-0
 - Tests: `tests/test_healthcheck.py` (fake `dw-etl` via `DW_ETL`, local HTTP server).
 
 ## Open Decisions
-1. **vzdump:** create or confirm the weekly job for pool `dw` (see Backups).
+1. **Backups (optional):** alerting for the weekly vzdump (a healthchecks.io check from a hook script or webhook target), audit rights for the MCP token to list backups, a vzdump test restore, an off-site copy.
 2. **Optional:** S3 export, a `pg_hba` entry for the Tailscale subnet router, the Proxmox firewall.
