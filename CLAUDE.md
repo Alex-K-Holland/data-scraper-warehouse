@@ -23,7 +23,7 @@ This repo (`~/Projects/data-scraper-warehouse`) is the working directory: all co
 3. Maintain an active task backlog in `tasks.md` in the vault project folder.
 
 ## Environment
-Homelab Postgres warehouse (CT 210 `dw-postgres` 192.168.1.21, db `dw`) + ETL container (CT 220 `dw-etl` 192.168.1.22) on Proxmox `lab-node`, backups to TrueNAS. Full details — network, roles, pg_hba, backups, gotchas — in `docs/architecture.md`. Proxmox MCP is read-only (PVEAuditor); never use it to create/modify guests.
+Homelab Postgres warehouse (CT 210 `dw-postgres` 192.168.1.21, db `dw`) + ETL container (CT 220 `dw-etl` 192.168.1.22) on Proxmox `lab-node`, backups to TrueNAS. Full details — network, roles, pg_hba, backups, gotchas — in `docs/architecture.md`. Proxmox MCP is read-only (PVEAuditor); never use it to create/modify guests. The Proxmox host (`lab-node`) is manual-only: no agent SSH to it. The read-only MCP is the agent's view of the host, and it can't list backup volumes. Ask the owner to run host-side checks.
 
 ## Conventions
 - Every migration begins with `SET ROLE dw_owner;` (run as `dw_migrator`).
