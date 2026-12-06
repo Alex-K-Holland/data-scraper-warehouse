@@ -39,7 +39,7 @@ function useColorScheme(): string {
   return dark ? "dark" : "light";
 }
 
-export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: string[] }) {
+export function PeriodChart({ data, periods, open }: { data: PeriodRange[]; periods: string[]; open?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
   const scheme = useColorScheme();
@@ -53,10 +53,10 @@ export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: s
     };
     const surface = cssVar(host, "--surface-1", "#ffffff");
     const ink2 = cssVar(host, "--text-secondary", "#666666");
-    const labels = periods.filter((p) => p !== "ALL").map((p) => formatPeriod(p));
+    const labels = periods.filter((p) => p !== "ALL").map((p) => formatPeriod(p, { open }));
     const rows = data
       .filter((d) => d.lower != null && d.upper != null)
-      .map((d) => ({ ...d, label: formatPeriod(d.period) }));
+      .map((d) => ({ ...d, label: formatPeriod(d.period, { open }) }));
     const max = Math.max(10, ...rows.map((d) => d.upper ?? 0));
     const top = labels[0];
 
@@ -98,7 +98,7 @@ export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: s
         labelAnchor: "left",
         tickFormat: (d: number) => `${d}%`,
       },
-      // "2020–26 (to date)" on two lines so it fits the left margin on narrow screens.
+      // "2020s (to date)" on two lines so it fits the left margin on narrow screens.
       y: {
         domain: labels,
         label: null,
@@ -126,7 +126,7 @@ export function PeriodChart({ data, periods }: { data: PeriodRange[]; periods: s
     plot.setAttribute("focusable", "false");
     host.replaceChildren(plot);
     return () => plot.remove();
-  }, [data, periods, width, scheme]);
+  }, [data, periods, open, width, scheme]);
 
   return <div ref={ref} className="plot-chart" />;
 }

@@ -35,7 +35,6 @@ x AS (
               WHEN sd.full_date IS NOT NULL THEN 'outside_state_declared'
               ELSE 'outside_undeclared' END AS status,
          CASE WHEN year BETWEEN 1986 AND 1989 THEN '1986-89'
-              WHEN year >= 2020              THEN '2020-26'
               ELSE (year/10*10)::text || 's' END AS period
   FROM c LEFT JOIN sd USING (state_code, full_date)
 )

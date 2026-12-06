@@ -13,7 +13,7 @@ import {
   formatPeriod,
   formatUSDCompact,
 } from "../lib/format";
-import { headlineRecords, lead, periodRanges } from "../lib/headline";
+import { headlinePeriods, headlineRecords, lead, periodRanges } from "../lib/headline";
 
 // Plot + d3 are most of the bundle: load them after the text and tables.
 const PeriodChart = lazy(() =>
@@ -50,7 +50,8 @@ function KeepWords({ text }: { text: string }) {
 function HeadlineView({ h }: { h: Headline }) {
   const recs = useMemo(() => headlineRecords(h), [h]);
   const l = useMemo(() => lead(recs), [recs]);
-  const periods = h.periods;
+  const hp = useMemo(() => headlinePeriods(h), [h]);
+  const periods = hp.periods;
   const ranges = useMemo(() => periodRanges(recs, periods), [recs, periods]);
   const chartPeriods = useMemo(() => periods.filter((p) => p !== "ALL"), [periods]);
   const dollarsBelowClaims = useMemo(() => {
@@ -90,10 +91,13 @@ function HeadlineView({ h }: { h: Headline }) {
             date that cannot contain the flood, so losses before 1986 are left out of these
             figures.
           </li>
-          <li>
-            <strong>2020–26 is provisional (to date):</strong> <LagSentence subject="claims" />{" "}
-            Until then they count as outside, so the 2020–26 shares may still fall.
-          </li>
+          {hp.open && (
+            <li>
+              <strong>The {formatPeriod(hp.open)} are provisional (to date):</strong>{" "}
+              <LagSentence subject="claims" /> Until then they count as outside, so the{" "}
+              {formatPeriod(hp.open)} shares may still fall.
+            </li>
+          )}
           <li>
             <strong>Dollars</strong> are amounts paid (building, contents and Increased Cost of
             Compliance), not adjusted for inflation. {formatCount(l.noCounty)} claims (
@@ -128,7 +132,7 @@ function HeadlineView({ h }: { h: Headline }) {
             </li>
           </ul>
           <Suspense fallback={<p className="note">Loading the chart…</p>}>
-            <PeriodChart data={ranges} periods={chartPeriods} />
+            <PeriodChart data={ranges} periods={chartPeriods} open={hp.open} />
           </Suspense>
         </figure>
         <div className="table-scroll" role="region" aria-labelledby="period-table-caption" tabIndex={0}>
@@ -155,7 +159,7 @@ function HeadlineView({ h }: { h: Headline }) {
                 return (
                   <tr key={p} className={p === "ALL" ? "total" : undefined}>
                     <th scope="row">
-                      <KeepWords text={formatPeriod(p, "All years, 1986–2026")} />
+                      <KeepWords text={formatPeriod(p, { all: `All years, ${hp.allRange}`, open: hp.open })} />
                     </th>
                     <td className="num">
                       {formatPctRange(r.pct_outside_lower_claims, r.pct_outside_upper_claims)}
@@ -180,7 +184,7 @@ function HeadlineView({ h }: { h: Headline }) {
 
       <section aria-labelledby="by-state">
         <h2 id="by-state">By state</h2>
-        <StateTable recs={recs} periods={periods} />
+        <StateTable recs={recs} periods={periods} open={hp.open} allRange={hp.allRange} />
       </section>
     </>
   );

@@ -44,9 +44,12 @@ export interface RunManifest {
 /** mart.mv_outside_state_period: state x period (loss years 1986+) plus ALL rollups. Upper outside share = (outside_state_declared + outside_undeclared) / (matched + both outside); lower = outside_undeclared / the same denominator. is_small_cell: fewer than 100 claims. */
 export interface Headline {
   schema_version: 1;
+  /** the periods of the rows, chronological, ALL last */
   periods: Array<string>;
+  /** latest loss year in the data (labels such as 1986–2026); written since 2026-12-06, absent in older exports */
+  latest_loss_year?: number;
   columns: readonly ["state", "period", "claims", "matched", "outside_state_declared", "outside_undeclared", "no_county", "pct_outside_upper_claims", "pct_outside_lower_claims", "pct_outside_upper_paid", "pct_outside_lower_paid", "pct_no_county", "is_small_cell", "paid_total", "paid_matched", "paid_outside_state_declared", "paid_outside_undeclared", "paid_no_county", "avg_paid_matched", "avg_paid_outside_state_declared", "avg_paid_outside_undeclared"];
-  rows: Array<[string, "1986-89" | "1990s" | "2000s" | "2010s" | "2020-26" | "ALL", number, number, number, number, number, number | null, number | null, number | null, number | null, number | null, boolean, number, number, number, number, number, number | null, number | null, number | null]>;
+  rows: Array<[string, string, number, number, number, number, number, number | null, number | null, number | null, number | null, number | null, boolean, number, number, number, number, number, number | null, number | null, number | null]>;
 }
 export type HeadlineRow = Headline["rows"][number];
 export type HeadlineColumn = "state" | "period" | "claims" | "matched" | "outside_state_declared" | "outside_undeclared" | "no_county" | "pct_outside_upper_claims" | "pct_outside_lower_claims" | "pct_outside_upper_paid" | "pct_outside_lower_paid" | "pct_no_county" | "is_small_cell" | "paid_total" | "paid_matched" | "paid_outside_state_declared" | "paid_outside_undeclared" | "paid_no_county" | "avg_paid_matched" | "avg_paid_outside_state_declared" | "avg_paid_outside_undeclared";
@@ -150,7 +153,8 @@ export type CountyYearColumn = "fips5" | "in_designation_gap" | "claims" | "matc
 export interface CountyPeriodIndex {
   schema_version: 1;
   periods: Array<{
-    period: "all_1986_plus" | "1986-89" | "1990s" | "2000s" | "2010s" | "2020-26";
+    /** all_1986_plus, 1986-89, or a decade (1990s, ..., 2020s, ...) */
+    period: string;
     first_year: number;
     last_year: number;
     is_open: boolean;
@@ -208,7 +212,8 @@ export interface CountyPeriodIndex {
 /** mart.mv_county_year_flood aggregated over the loss years of one period (county_period/<period>.json): same columns as county_year, counts and dollars summed; in_designation_gap = any year of the period in a gap; flood_declarations = sum of the yearly counts (each declaration area counts in its declaration year). */
 export interface CountyPeriod {
   schema_version: 1;
-  period: "all_1986_plus" | "1986-89" | "1990s" | "2000s" | "2010s" | "2020-26";
+  /** all_1986_plus, 1986-89, or a decade (1990s, ..., 2020s, ...) */
+  period: string;
   /** first loss year of the period */
   first_year: number;
   /** last loss year with data in the period */

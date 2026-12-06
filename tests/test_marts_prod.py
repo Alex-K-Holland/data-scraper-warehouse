@@ -8,7 +8,8 @@ Run after V006 is applied and a transform has refreshed the MVs, as analyst_ro:
 
 Also covers V007 (evacuation exclusion, designation gaps).
 
-Skipped when DW_VERIFY_DSN is unset. The pinned numbers are the 2026-11-30 snapshot after V007 (vault:
+Skipped when DW_VERIFY_DSN is unset. The pinned numbers are the 2026-12-06 snapshot (transform run
+64, after V009; the 2026-11-30 snapshot after V007 was 23.86 / 20.72 / 7.78 / 6.81, vault:
 "Headline - Payouts Outside Declared Flood Disasters"); update them, or skip those tests, after a
 data reload changes the facts. The reconciliation and privilege tests hold for any snapshot.
 """
@@ -56,16 +57,16 @@ def one(conn, sql):
     return conn.execute(sql).fetchone()
 
 
-# -- 2026-11-30 snapshot ----------------------------------------------------------------------
+# -- 2026-12-06 snapshot ----------------------------------------------------------------------
 
-def test_facts_snapshot_2026_11_30(conn):
+def test_facts_snapshot_2026_12_06(conn):
     n, paid = one(conn, "SELECT count(*), sum(total_paid) FROM core.fct_nfip_claim")
     assert (n, paid) == (2_731_064, Decimal("89990038937.60"))
 
 
-def test_headline_upper_and_lower_snapshot_2026_11_30(conn):
-    # Dry run of the evacuation exclusion (05_evacuation_declarations.sql, part c): 23.86 / 20.72
-    # of claims, 7.78 / 6.81 of $; allow +/-0.01 for rounding.
+def test_headline_upper_and_lower_snapshot_2026_12_06(conn):
+    # 2026-12-06 (transform 64): 23.83 / 20.68 of claims, 7.77 / 6.80 of $; allow +/-0.01 for
+    # rounding. Declaration updates since 2026-11-30 (23.86 / 20.72 / 7.78 / 6.81) moved them.
     shares = one(conn, """
         SELECT 100.0 * (outside_state_declared + outside_undeclared) / (claims - no_county),
                100.0 * outside_undeclared / (claims - no_county),
@@ -73,7 +74,7 @@ def test_headline_upper_and_lower_snapshot_2026_11_30(conn):
                      / (paid_total - paid_no_county),
                100.0 * paid_outside_undeclared / (paid_total - paid_no_county)
           FROM mart.mv_outside_state_period WHERE state = 'ALL' AND period = 'ALL'""")
-    for got, want in zip(shares, ("23.86", "20.72", "7.78", "6.81"), strict=True):
+    for got, want in zip(shares, ("23.83", "20.68", "7.77", "6.80"), strict=True):
         assert abs(got - Decimal(want)) <= Decimal("0.01"), (got, want)
     assert one(conn, "SELECT claims FROM mart.mv_outside_state_period"
                      " WHERE state = 'ALL' AND period = 'ALL'") == (2_318_304,)

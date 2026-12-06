@@ -18,8 +18,14 @@
     "periods": {
       "type": "array",
       "items": {
-        "type": "string"
-      }
+        "type": "string",
+        "pattern": "^(1986-89|(1990|2[0-9]{2}0)s|ALL)$"
+      },
+      "description": "the periods of the rows, chronological, ALL last"
+    },
+    "latest_loss_year": {
+      "type": "integer",
+      "description": "latest loss year in the data (labels such as 1986–2026); written since 2026-12-06, absent in older exports"
     },
     "columns": {
       "const": [
@@ -56,14 +62,9 @@
             "pattern": "^([A-Z]{2}|ALL)$"
           },
           {
-            "enum": [
-              "1986-89",
-              "1990s",
-              "2000s",
-              "2010s",
-              "2020-26",
-              "ALL"
-            ]
+            "type": "string",
+            "pattern": "^(1986-89|(1990|2[0-9]{2}0)s|ALL)$",
+            "description": "period of loss: 1986-89, then one per decade (1990s, ..., 2020s, ...; the latest is open, to date), or ALL"
           },
           {
             "type": "integer",

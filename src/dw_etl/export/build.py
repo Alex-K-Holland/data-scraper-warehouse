@@ -13,6 +13,8 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
+from . import periods as P
+
 SCHEMA_VERSION = 1
 SCHEMAS = files(__package__) / "schemas"
 
@@ -106,9 +108,11 @@ TOTALS = {
                sum(flood_declarations)
           FROM mart.mv_county_year_flood GROUP BY year ORDER BY year""",
     "county_period": """
-        WITH p(period, y0, y1) AS (VALUES ('all_1986_plus', 1986, 9999), ('1986-89', 1986, 1989),
-             ('1990s', 1990, 1999), ('2000s', 2000, 2009), ('2010s', 2010, 2019),
-             ('2020-26', 2020, 9999))
+        WITH p(period, y0, y1) AS (
+             VALUES ('all_1986_plus', 1986, 9999), ('1986-89', 1986, 1989)
+             UNION ALL                      -- one per decade with data (periods.py, V009)
+             SELECT DISTINCT (year / 10 * 10)::text || 's', year / 10 * 10, year / 10 * 10 + 9
+               FROM mart.mv_county_year_flood WHERE year >= 1990)
         SELECT p.period, count(DISTINCT m.fips5), sum(claims), sum(matched),
                sum(outside_state_declared), sum(outside_undeclared), sum(paid_total),
                sum(paid_matched), sum(paid_outside_state_declared), sum(paid_outside_undeclared),
@@ -154,13 +158,14 @@ def read_snapshot(conn) -> Snapshot:
 
 
 # ---------------------------------------------------------------------------- payloads
-PERIODS = ["1986-89", "1990s", "2000s", "2010s", "2020-26", "ALL"]
-
-
-def build_headline(rows: list[dict]) -> dict:
+def build_headline(rows: list[dict], latest_loss_year: int | None) -> dict:
+    """Periods come from the rows (chronological, ALL last), so a new decade needs no code."""
     cols = columns("headline")
-    return {"schema_version": SCHEMA_VERSION, "periods": PERIODS, "columns": cols,
-            "rows": [row(cols, r) for r in rows]}
+    out = {"schema_version": SCHEMA_VERSION, "periods": P.ordered(r["period"] for r in rows),
+           "columns": cols, "rows": [row(cols, r) for r in rows]}
+    if latest_loss_year is not None:
+        out["latest_loss_year"] = latest_loss_year
+    return out
 
 
 def build_counties(rows: list[dict]) -> dict:
@@ -202,10 +207,15 @@ def build_county_years(rows: list[dict]) -> tuple[dict, dict[int, dict]]:
     return index, by_year
 
 
-# Multi-year map periods: the headline's periods (loss years 1986+) plus all of them together.
-# None = open end: up to the latest loss year in the data (as the headline's 2020-26, V006).
-PERIOD_YEARS = {"all_1986_plus": (1986, None), "1986-89": (1986, 1989), "1990s": (1990, 1999),
-                "2000s": (2000, 2009), "2010s": (2010, 2019), "2020-26": (2020, None)}
+# Multi-year map periods: the headline's periods (loss years 1986+, periods.py) plus all of them
+# together. Each ends at the latest loss year in the data at most; the one holding it is open.
+def period_years(latest: int | None) -> dict[str, tuple[int, int | None]]:
+    if latest is None or latest < P.FIRST_YEAR:
+        return {}
+    return {"all_1986_plus": (P.FIRST_YEAR, None),
+            **{p: P.bounds(p) for p in P.periods_through(latest)}}
+
+
 _SUM_COLS = ["claims", "matched", "outside_state_declared", "outside_undeclared", "paid_total",
              "paid_matched", "paid_outside_state_declared", "paid_outside_undeclared",
              "flood_declarations"]
@@ -217,7 +227,7 @@ def build_county_periods(rows: list[dict]) -> tuple[dict, dict[str, dict]]:
     cols = columns("county_period")
     latest = max((int(r["year"]) for r in rows), default=None)
     per: dict[str, dict] = {}
-    for period, (y0, y1) in PERIOD_YEARS.items():
+    for period, (y0, y1) in period_years(latest).items():
         hi = latest if y1 is None else y1
         acc: dict[str, dict] = {}
         years = set()
@@ -313,7 +323,8 @@ def build_data_as_of(freshness: list[dict]) -> dict:
 
 def build_run_files(snap: Snapshot) -> dict[str, dict]:
     """path (relative to data/<run_id>/) -> payload."""
-    out: dict[str, dict] = {"headline.json": build_headline(snap.headline),
+    latest = max((int(r["year"]) for r in snap.county_year), default=None)
+    out: dict[str, dict] = {"headline.json": build_headline(snap.headline, latest),
                             "counties.json": build_counties(snap.counties)}
     cy_index, cy = build_county_years(snap.county_year)
     out["county_year/index.json"] = cy_index
@@ -323,7 +334,6 @@ def build_run_files(snap: Snapshot) -> dict[str, dict]:
     out["county_period/index.json"] = cp_index
     for k, p in cp.items():
         out[f"county_period/{k}.json"] = p
-    latest = max((int(r["year"]) for r in snap.county_year), default=None)
     out["declaration_lag.json"] = build_declaration_lag(snap.disasters, latest)
     d_index, per = build_disasters(snap.disasters, snap.disaster_counties)
     out["disasters/index.json"] = d_index

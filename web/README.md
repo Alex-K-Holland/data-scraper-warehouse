@@ -74,12 +74,12 @@ npm run dev
   grey and get no share; the Top-20 table for a share only ranks counties with ≥ 25 claims (single year) or
   ≥ 100 claims (period view), stated on the page.
   `claims` (total) and `dollars` (outside, lower bound) keep log-decade bins from the index.
-  The latest year and the open period (2020-26; all years in one line) carry notes on why they
+  The latest year and the open period (the decade of the latest loss year, e.g. the 2020s; all years in one line) carry notes on why they
   read high; the lag figures come from `declaration_lag.json` (`components/DeclarationLag.tsx`,
   also used on the home page and in Methodology §10).
 - **Ranges:** every lower–upper range goes through `formatRange` (`lib/format.ts`): one value
   when both ends format identically ("$11.7 million", not "$11.7 million–$11.7 million").
-- **Deep links:** `/map?view=period&period=all_1986_plus|1986-89|1990s|2000s|2010s|2020-26`,
+- **Deep links:** `/map?view=period&period=all_1986_plus|1986-89|1990s|2000s|2010s|2020s` (one key per decade with data; the pre-2026-12-06 `2020-26` still works),
   `/map?view=year&year=2017`, plus `&metric=lower|upper|claims|dollars&county=48201`; the disasters
   and events filters and sorts are in the query string too.
 

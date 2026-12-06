@@ -1,11 +1,37 @@
 // Pure derivations from headline.json for the home page (no DOM; unit-tested).
 import { records } from "../data/table";
 import type { Headline } from "../data/types";
+import { formatYearRange, normalizePeriod, openPeriod } from "./format";
 
 export type HeadlineRecord = ReturnType<typeof headlineRecords>[number];
 
+/** Rows with period keys normalized (an export from before 2026-12-06 says "2020-26"). */
 export function headlineRecords(h: Headline) {
-  return records(h);
+  return records(h).map((r) => ({ ...r, period: normalizePeriod(r.period) }));
+}
+
+export interface HeadlinePeriods {
+  /** Normalized, in the file's order (chronological, ALL last). */
+  periods: string[];
+  /** The period still receiving claims, shown "(to date)". */
+  open: string | undefined;
+  /** Latest loss year in the data, when known. */
+  latestYear: number | undefined;
+  /** "1986–2026" (or "since 1986" when the latest year is unknown). */
+  allRange: string;
+}
+
+/** Everything period-related the pages show, from the data: no year or period is hard-coded. */
+export function headlinePeriods(h: Headline): HeadlinePeriods {
+  // Exports from before 2026-12-06 carry no latest_loss_year; their last period was 2020-26.
+  const latestYear = h.latest_loss_year ?? (h.periods.includes("2020-26") ? 2026 : undefined);
+  const periods = h.periods.map(normalizePeriod);
+  return {
+    periods,
+    open: openPeriod(periods, latestYear),
+    latestYear,
+    allRange: latestYear != null ? formatYearRange(1986, latestYear) : "since 1986",
+  };
 }
 
 export interface Lead {

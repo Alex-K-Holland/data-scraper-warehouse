@@ -129,6 +129,9 @@ CLAIMS = [
     *[claim(f"c-event-{i}", "009", "2020-06-20") for i in range(10)],
     {**claim("c-statewide", "001", "2020-05-16"), "countyCode": None},
     claim("c-pre-1986", "001", "1985-07-01"),
+    # Year rollover (V009): a 2027 loss with no declaration -> outside_undeclared, filed under the
+    # 2020s like 2020-26 (there is no "2020-26" period any more).
+    claim("c-2027", "009", "2027-02-01"),
     # Designation gap (Orleans 1995 style): county 017 is in no declaration, but FL flood DRs
     # are active on the loss date -> outside_state_declared, state declaration 4500 (DR, then
     # earliest declared, then number; the earlier COVID DR is not flood-relevant).
@@ -294,7 +297,7 @@ def test_match_status_counts_sum_to_rows_and_matched_unchanged(db):
             "   FROM core.fct_nfip_claim GROUP BY 1) s) FROM core.fct_nfip_claim")
     assert sum(by_status.values()) == n == len(CLAIMS)
     assert by_status == {"matched": nm, "no_county": 1, "outside_state_declared": 13,
-                         "outside_undeclared": 1013}
+                         "outside_undeclared": 1014}  # incl. c-2027
     assert nm == 5
 
 
@@ -363,14 +366,24 @@ def test_mv_outside_state_period_split_and_reconciles(db):
     assert pre_claims == 1 and (all_claims + pre_claims, all_paid + pre_paid) == (n, paid)
     assert not small  # 1,000+ claims (the designation-gap claims)
     assert rows(db, "SELECT is_small_cell FROM mart.mv_outside_state_period"
-                    " WHERE state = 'FL' AND period = '2020-26'") == [(True,)]
-    # 2020: matched 5; state-declared: c-damage, c-fm-fire, 10 x c-orleans; undeclared:
-    # c-begin-plus-31 + 10 x c-event; no_county: c-statewide.
+                    " WHERE state = 'FL' AND period = '2020s'") == [(True,)]
+    # 2020s: matched 5; state-declared: c-damage, c-fm-fire, 10 x c-orleans; undeclared:
+    # c-begin-plus-31 + 10 x c-event + c-2027; no_county: c-statewide.
     assert rows(db, "SELECT matched, outside_state_declared, outside_undeclared, no_county,"
                     " pct_outside_upper_claims, pct_outside_lower_claims,"
                     " paid_outside_state_declared, paid_outside_undeclared"
-                    " FROM mart.mv_outside_state_period WHERE state = 'FL' AND period = '2020-26'"
-                    ) == [(5, 12, 11, 1, Decimal("82.1"), Decimal("39.3"), 12000, 11000)]
+                    " FROM mart.mv_outside_state_period WHERE state = 'FL' AND period = '2020s'"
+                    ) == [(5, 12, 12, 1, Decimal("82.8"), Decimal("41.4"), 12000, 12000)]
+
+
+def test_periods_are_decades_and_a_2027_loss_is_in_the_2020s(db):
+    """V009: '1986-89', then one period per decade; no fixed '2020-26' label."""
+    assert [r[0] for r in rows(db, "SELECT DISTINCT period FROM mart.mv_outside_state_period"
+                                   " ORDER BY 1")] == ["1990s", "2000s", "2020s", "ALL"]
+    assert rows(db, "SELECT match_status FROM core.fct_nfip_claim WHERE source_id = 'c-2027'"
+                ) == [("outside_undeclared",)]
+    assert rows(db, "SELECT claims, outside_undeclared FROM mart.mv_county_year_flood"
+                    " WHERE fips5 = '12009' AND year = 2027") == [(1, 1)]
 
 
 def test_mv_county_year_flood_reconciles(db):

@@ -23,7 +23,6 @@ import pytest
 from dw_etl import export
 from dw_etl.export import ValidationError, make_run_id, prepare, run_export, validate
 from dw_etl.export.build import (
-    PERIOD_YEARS,
     Snapshot,
     build_county_periods,
     build_declaration_lag,
@@ -154,9 +153,13 @@ def totals_of(s: Snapshot) -> dict:
 
 
 def _period_totals(s: Snapshot, keys: list[str]) -> list[tuple]:
+    """Independent of the builder, like the SQL: all 1986+, 1986-89, each decade with data."""
+    decades = sorted({r["year"] // 10 * 10 for r in s.county_year if r["year"] >= 1990})
+    spans = {"all_1986_plus": (1986, 9999), "1986-89": (1986, 1989),
+             **{f"{d}s": (d, d + 9) for d in decades}}
     out = []
-    for period, (y0, y1) in PERIOD_YEARS.items():
-        rs = [r for r in s.county_year if y0 <= r["year"] <= (y1 or 9999)]
+    for period, (y0, y1) in spans.items():
+        rs = [r for r in s.county_year if y0 <= r["year"] <= y1]
         if rs:
             out.append((period, len({r["fips5"] for r in rs}), *(sum(r[k] for r in rs) for k in keys),
                         len({r["fips5"] for r in rs if r["in_designation_gap"]})))
@@ -232,7 +235,7 @@ def test_county_periods_sum_years_and_flag_any_gap():
             cy("48001", 2021, 0, 0, 3, "0", "0", "10.25"),
             cy("22071", 2026, 2, 1, 0, "5", "1", "0", decl=2)]
     idx, per = build_county_periods(rows)
-    assert list(per) == ["all_1986_plus", "1990s", "2020-26"]
+    assert list(per) == ["all_1986_plus", "1990s", "2020s"]
     p = per["1990s"]
     c = {k: i for i, k in enumerate(p["columns"])}
     (r,) = p["rows"]
@@ -242,10 +245,48 @@ def test_county_periods_sum_years_and_flag_any_gap():
     assert (p["first_year"], p["last_year"], p["is_open"]) == (1990, 1999, False)
     a = per["all_1986_plus"]
     assert (a["first_year"], a["last_year"], a["is_open"], len(a["rows"])) == (1986, 2026, True, 2)
-    assert per["2020-26"]["is_open"] is True
+    assert (per["2020s"]["first_year"], per["2020s"]["last_year"], per["2020s"]["is_open"]) == (
+        2020, 2026, True)
     assert idx["periods"][0] == {"period": "all_1986_plus", "first_year": 1986, "last_year": 2026,
                                  "is_open": True, "rows": 2}
     assert idx["metrics"]["claims"] == {"min": 3, "max": 13}
+
+
+def test_county_periods_roll_over_with_the_data():
+    """A synthetic 2027 claim: still the 2020s (open, to 2027); a 2031 claim opens the 2030s and
+    closes the 2020s. No period name is hard-coded."""
+    base = [cy("48001", 2021, 0, 0, 3, "0", "0", "10"), cy("48001", 2026, 1, 0, 0, "5", "0", "0")]
+    _, per = build_county_periods([*base, cy("22071", 2027, 2, 1, 0, "5", "1", "0")])
+    assert list(per) == ["all_1986_plus", "2020s"]
+    assert (per["2020s"]["last_year"], per["2020s"]["is_open"]) == (2027, True)
+    assert per["all_1986_plus"]["last_year"] == 2027
+    _, per = build_county_periods([*base, cy("22071", 2031, 2, 1, 0, "5", "1", "0")])
+    assert list(per) == ["all_1986_plus", "2020s", "2030s"]
+    assert (per["2020s"]["last_year"], per["2020s"]["is_open"]) == (2026, False)
+    assert (per["2030s"]["first_year"], per["2030s"]["last_year"], per["2030s"]["is_open"]) == (
+        2030, 2031, True)
+
+
+def test_periods_module():
+    from dw_etl.export import periods as P
+    assert [P.period_of(y) for y in (1986, 1989, 1990, 2019, 2020, 2026, 2027, 2030)] == [
+        "1986-89", "1986-89", "1990s", "2010s", "2020s", "2020s", "2020s", "2030s"]
+    with pytest.raises(ValueError):
+        P.period_of(1985)
+    assert P.bounds("2020s") == P.bounds("2020-26") == (2020, 2029)
+    assert P.ordered(["ALL", "2020s", "1986-89", "2000s", "1990s"]) == [
+        "1986-89", "1990s", "2000s", "2020s", "ALL"]
+    assert P.periods_through(2027) == ["1986-89", "1990s", "2000s", "2010s", "2020s"]
+    assert P.open_period(["1990s", "2020-26", "ALL"]) == "2020s"
+
+
+def test_headline_periods_and_latest_year_come_from_the_data():
+    from dw_etl.export.build import build_headline
+    rows = [hl("ALL", p, 10, 1, 1, 0, "1", "1", "1", "0") for p in ("ALL", "2020s", "1990s")]
+    h = build_headline(rows, 2027)
+    assert (h["periods"], h["latest_loss_year"]) == (["1990s", "2020s", "ALL"], 2027)
+    validate("headline", h)
+    assert "latest_loss_year" not in build_headline(rows, None)
 
 
 def _dr(n, begin, declared, kind="DR"):
@@ -342,9 +383,10 @@ def test_reconciliation_failure_writes_nothing(tmp_path, fake_read):
 
 
 # ---------------------------------------------------------------------------- headline tolerance
-def _headline_with(rows: list[dict]) -> bytes:
+def _headline_with(rows: list[dict], latest: int | None = 2026) -> bytes:
+    """latest=None: a file from before 2026-12-06 (no latest_loss_year)."""
     from dw_etl.export.build import build_headline
-    return dumps(build_headline(rows))
+    return dumps(build_headline(rows, latest))
 
 
 def _national(m, o1, o2, pm, p1, p2, period="ALL"):
@@ -356,20 +398,18 @@ def _national(m, o1, o2, pm, p1, p2, period="ALL"):
 BASE = dict(m=7000, o1=1000, o2=2000, pm="900000", p1="50000", p2="50000")
 
 
-def _hl(**over):
+def _hl(latest=2026, **over):
     allall = {**BASE, **over.pop("allall", {})}
     rows = [_national(**allall)]
     for period, kw in over.items():
         rows.append(_national(**{**BASE, **kw}, period=period.replace("_", "-")))
-    return _headline_with(rows)
+    return _headline_with(rows, latest)
 
 
 def test_tolerance_config_is_one_block():
     assert (TOLERANCE.all_share_pt, TOLERANCE.closed_share_pt, TOLERANCE.open_share_pt) == (
         Decimal("0.5"), Decimal("0.5"), Decimal("2.0"))
     assert TOLERANCE.all_claims_max_drop == Decimal("0.01")
-    assert TOLERANCE.closed_periods == ("1986-89", "1990s", "2000s", "2010s")
-    assert TOLERANCE.open_periods == ("2020-26",)
 
 
 def test_national_figures_recompute_two_dp():
@@ -417,11 +457,35 @@ def test_closed_period_uses_half_a_point():
 
 
 def test_open_period_uses_two_points():
-    base = _hl(**{"2020_26": {}})
-    assert compare(base, _hl(**{"2020_26": dict(o2=2200)})) == []    # lower +1.57 pt: allowed
-    diff = compare(base, _hl(**{"2020_26": dict(o2=2300)}))          # lower +2.33 pt
-    assert ("ALL/2020-26", "pct_lower_claims") in {(d["scope"], d["metric"]) for d in diff}
+    base = _hl(**{"2020s": {}})
+    assert compare(base, _hl(**{"2020s": dict(o2=2200)})) == []      # lower +1.57 pt: allowed
+    diff = compare(base, _hl(**{"2020s": dict(o2=2300)}))            # lower +2.33 pt
+    assert ("ALL/2020s", "pct_lower_claims") in {(d["scope"], d["metric"]) for d in diff}
     assert all(d["limit"] == 2.0 for d in diff)
+
+
+def test_a_2027_loss_keeps_the_2020s_open():
+    base = _hl(latest=2026, **{"2010s": {}, "2020s": {}})
+    new = _hl(latest=2027, **{"2010s": {}, "2020s": dict(o2=2200)})  # +1.57 pt in the open period
+    assert compare(base, new) == []
+
+
+def test_legacy_2020_26_is_compared_as_the_2020s():
+    """The first export after V009: the published file (no latest_loss_year) says '2020-26',
+    the new one '2020s'. Compared figure by figure, not reported as a missing/new row."""
+    old = _hl(latest=None, **{"1990s": {}, "2020_26": {}})
+    assert compare(old, _hl(**{"1990s": {}, "2020s": {}})) == []
+    diff = compare(old, _hl(**{"1990s": {}, "2020s": dict(o2=2300)}))
+    assert {(d["scope"], d["limit"]) for d in diff} == {("ALL/2020s", 2.0)}
+
+
+def test_new_decade_is_a_change_and_closes_the_previous_one():
+    base = _hl(latest=2029, **{"2020s": {}})
+    new = _hl(latest=2030, **{"2020s": dict(o2=2040), "2030s": {}})  # 2020s lower +0.36 pt
+    diff = compare(base, new)
+    assert [(d["scope"], d["metric"], d["new"]) for d in diff] == [("ALL/2030s", "row", "present")]
+    diff = compare(base, _hl(latest=2030, **{"2020s": dict(o2=2080), "2030s": {}}))  # +0.71
+    assert {(d["scope"], d["limit"]) for d in diff if d["metric"] != "row"} == {("ALL/2020s", 0.5)}
 
 
 def test_state_rows_are_not_compared():

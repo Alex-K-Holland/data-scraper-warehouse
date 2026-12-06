@@ -3,7 +3,10 @@
 A FEMA reload or a code change that moves the public headline by more than the tolerances below
 stops the export (no files, no manifest, non-zero exit, `failed` in meta.etl_runs with the diff)
 until someone reviews it and re-runs with `--accept-headline-change`. Real events move the open
-period (2020-26) more than the closed decades, so it gets a wider band.
+period (the decade of the latest loss year, periods.py) more than the closed ones, so it gets a
+wider band. Which period is open is read from the two files, never named in code: when a new
+decade starts, its row is new (reported as a change) and the previous decade becomes closed.
+Legacy period names (the pre-V009 '2020-26') are mapped to today's ('2020s') before comparing.
 
 Compared: the national rows (state = 'ALL') of headline.json. Shares are recomputed to 2 dp from
 the counts and dollars in the file (the same ratios the reconciliation checks against the
@@ -15,6 +18,7 @@ import json
 from dataclasses import dataclass
 from decimal import Decimal
 
+from . import periods as P
 from .reconcile import outside_shares
 
 SHARES = ("pct_upper_claims", "pct_lower_claims", "pct_upper_paid", "pct_lower_paid")
@@ -26,10 +30,8 @@ class Tolerance:
     """Every threshold of the headline guard. Shares in percentage points (absolute)."""
     all_share_pt: Decimal = Decimal("0.5")          # ALL/ALL, each of the four shares
     all_claims_max_drop: Decimal = Decimal("0.01")  # ALL/ALL claims may fall by at most 1 %
-    closed_periods: tuple[str, ...] = ("1986-89", "1990s", "2000s", "2010s")
     closed_share_pt: Decimal = Decimal("0.5")       # ALL/<closed period>, each share
-    open_periods: tuple[str, ...] = ("2020-26",)
-    open_share_pt: Decimal = Decimal("2.0")         # ALL/<open period>, each share
+    open_share_pt: Decimal = Decimal("2.0")         # ALL/<open period> (latest decade), each share
 
 
 TOLERANCE = Tolerance()
@@ -44,14 +46,28 @@ class HeadlineChangeError(Exception):
 
 
 # ---------------------------------------------------------------------------- comparison
+def _load(headline: bytes | dict) -> dict:
+    return json.loads(headline) if isinstance(headline, bytes | bytearray | str) else headline
+
+
+def open_period(published: dict, new: dict) -> str | None:
+    """The decade of the latest loss year (the new file's, else the published one's); files from
+    before 2026-12-06 carry no latest_loss_year: then the latest period in either file."""
+    for h in (new, published):
+        if h.get("latest_loss_year") is not None:
+            return P.period_of(h["latest_loss_year"])
+    return P.open_period([*published.get("periods", []), *new.get("periods", [])])
+
+
 def national_figures(headline: bytes | dict) -> dict[str, dict]:
-    """period -> {claims, pct_*} for the state = 'ALL' rows of a headline.json."""
-    h = json.loads(headline) if isinstance(headline, bytes | bytearray | str) else headline
+    """period -> {claims, pct_*} for the state = 'ALL' rows of a headline.json (legacy period
+    names mapped to today's)."""
+    h = _load(headline)
     c = {k: i for i, k in enumerate(h["columns"])}
     out = {}
     for r in h["rows"]:
         if r[c["state"]] == "ALL":
-            out[r[c["period"]]] = {"claims": r[c["claims"]], **outside_shares(r, c)}
+            out[P.canonical(r[c["period"]])] = {"claims": r[c["claims"]], **outside_shares(r, c)}
     return out
 
 
@@ -62,10 +78,12 @@ def _num(v) -> float | None:
 def compare(published: bytes | dict, new: bytes | dict,
             tol: Tolerance = TOLERANCE) -> list[dict]:
     """Violations as dicts (scope, metric, published, new, delta, limit); [] = within tolerance."""
+    published, new = _load(published), _load(new)
     old, cur = national_figures(published), national_figures(new)
-    limits = {"ALL": tol.all_share_pt,
-              **{p: tol.closed_share_pt for p in tol.closed_periods},
-              **{p: tol.open_share_pt for p in tol.open_periods}}
+    open_p = open_period(published, new)
+    limits = {p: tol.all_share_pt if p == P.ALL
+              else tol.open_share_pt if p == open_p else tol.closed_share_pt
+              for p in P.ordered([P.ALL, *old, *cur])}
     diff: list[dict] = []
     for period, limit in limits.items():
         scope = f"ALL/{period}"

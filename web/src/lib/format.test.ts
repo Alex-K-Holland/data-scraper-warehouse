@@ -12,8 +12,11 @@ import {
   formatPeriod,
   formatUSD,
   formatUSDCompact,
+  normalizePeriod,
+  openPeriod,
+  periodOfYear,
 } from "./format";
-import { headlineRecords, lead, periodRanges, stateRows } from "./headline";
+import { headlinePeriods, headlineRecords, lead, periodRanges, stateRows } from "./headline";
 
 describe("format", () => {
   it("counts", () => {
@@ -58,9 +61,23 @@ describe("format", () => {
     expect(formatPeriod("1986-89")).toBe("1986–89");
     expect(formatPeriod("2000s")).toBe("2000s");
     expect(formatPeriod("2010s")).toBe("2010s");
-    expect(formatPeriod("2020-26")).toBe("2020–26 (to date)");
+    expect(formatPeriod("2020s")).toBe("2020s");
+    expect(formatPeriod("2020s", { open: "2020s" })).toBe("2020s (to date)");
+    expect(formatPeriod("2020-26", { open: "2020s" })).toBe("2020s (to date)"); // legacy key
+    expect(formatPeriod("2010s", { open: "2020s" })).toBe("2010s");
     expect(formatPeriod("ALL")).toBe("All years");
-    expect(formatPeriod("ALL", "1986–2026")).toBe("1986–2026");
+    expect(formatPeriod("ALL", { all: "1986–2026" })).toBe("1986–2026");
+  });
+
+  it("periods: legacy keys, decade of a year, the open period", () => {
+    expect(normalizePeriod("2020-26")).toBe("2020s");
+    expect(normalizePeriod("1990s")).toBe("1990s");
+    expect([1986, 1989, 1990, 2026, 2027, 2030].map(periodOfYear)).toEqual([
+      "1986-89", "1986-89", "1990s", "2020s", "2020s", "2030s"]);
+    expect(openPeriod(["1990s", "2020s", "ALL"], 2027)).toBe("2020s");
+    expect(openPeriod(["2020s", "ALL"], 2030)).toBe("2030s");
+    expect(openPeriod(["1986-89", "2020-26", "1990s", "ALL"])).toBe("2020s"); // no latest year
+    expect(openPeriod(["ALL"])).toBeUndefined();
   });
 });
 
@@ -162,5 +179,34 @@ describe("ranges collapse when both ends format identically (site-wide rule)", (
     expect(formatPctRange(20.7, 23.0)).toBe("20.7–23.0%");
     expect(formatYearRange(1986, 2026)).toBe("1986–2026");
     expect(formatYearRange(2026, 2026)).toBe("2026");
+  });
+});
+
+describe("headline periods come from the data", () => {
+  const H2 = (periods: string[], latest?: number): Headline => ({
+    ...H,
+    periods,
+    ...(latest != null ? { latest_loss_year: latest } : {}),
+    rows: periods.map((p) => row("ALL", p, 100, 10, 20, 1, 2)),
+  });
+
+  it("an export from before 2026-12-06: 2020-26 read as the open 2020s, latest year 2026", () => {
+    const hp = headlinePeriods(H2(["1986-89", "2010s", "2020-26", "ALL"]));
+    expect(hp).toEqual({ periods: ["1986-89", "2010s", "2020s", "ALL"], open: "2020s",
+      latestYear: 2026, allRange: "1986–2026" });
+    expect(headlineRecords(H2(["2020-26", "ALL"])).map((r) => r.period)).toEqual(["2020s", "ALL"]);
+  });
+
+  it("a synthetic 2027 loss: still the 2020s, labels run to 2027", () => {
+    const hp = headlinePeriods(H2(["2010s", "2020s", "ALL"], 2027));
+    expect(hp).toMatchObject({ open: "2020s", latestYear: 2027, allRange: "1986–2027" });
+    expect(hp.periods.map((p) => formatPeriod(p, { all: `All years, ${hp.allRange}`, open: hp.open })))
+      .toEqual(["2010s", "2020s (to date)", "All years, 1986–2027"]);
+  });
+
+  it("2030: a new open decade, the 2020s close", () => {
+    const hp = headlinePeriods(H2(["2020s", "2030s", "ALL"], 2030));
+    expect(hp.open).toBe("2030s");
+    expect(formatPeriod("2020s", { open: hp.open })).toBe("2020s");
   });
 });

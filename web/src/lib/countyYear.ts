@@ -1,7 +1,7 @@
 // County × year data for the map: metrics, the fixed color bins, rows for tables.
 import { records } from "../data/table";
 import type { Counties, CountyPeriod, CountyPeriodIndex, CountyYear } from "../data/types";
-import { formatCount, formatUSDCompact, formatYearRange } from "./format";
+import { formatCount, formatUSDCompact, formatYearRange, normalizePeriod } from "./format";
 import { stateName } from "./states";
 export { formatCountRange, formatUSDRange } from "./format";
 
@@ -270,9 +270,18 @@ export function parseView(params: URLSearchParams, hasPeriods: boolean): MapView
   return params.has("year") ? "year" : "period";
 }
 
-/** ?period= among the exported periods, else the default (or the first available). */
+/**
+ * ?period= among the exported periods, else the default (or the first available). Keys are
+ * compared normalized, so a link to ?period=2020-26 (before 2026-12-06) opens the 2020s, and a
+ * link to ?period=2020s works against an older export. The returned key is the file's own.
+ */
 export function parsePeriod(v: string | null, periods: PeriodInfo[]): PeriodInfo | undefined {
-  return periods.find((p) => p.period === v) ?? periods.find((p) => p.period === DEFAULT_PERIOD) ?? periods[0];
+  const want = v == null ? null : normalizePeriod(v);
+  return (
+    periods.find((p) => normalizePeriod(p.period) === want) ??
+    periods.find((p) => p.period === DEFAULT_PERIOD) ??
+    periods[0]
+  );
 }
 
 /** "1986–2026, all years (2026 to date)", "1990–1999", "2020–2026 (2026 to date)". */

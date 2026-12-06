@@ -141,7 +141,10 @@ export function Methodology() {
           Both are reported for the number of claims and for dollars paid. Claims with no county
           are excluded from both, and their share is reported separately.
         </li>
-        <li>Periods are by date of loss: 1986–89, the 1990s, 2000s and 2010s, and 2020–26.</li>
+        <li>
+          Periods are by date of loss: 1986–89, then one per decade (the 1990s, 2000s, 2010s and
+          2020s). The latest decade is open: it covers losses to date.
+        </li>
       </ul>
       <p>
         Claims outside declared disasters are mostly small: on average about $12,500, against
@@ -237,7 +240,7 @@ export function Methodology() {
       <h3 id="provisional">The latest years are provisional</h3>
       <p>
         <LagSentence subject="claims" /> Until a declaration arrives, such claims count as outside,
-        so the open period (2020–26, to date) and especially the latest year read high and may
+        so the open period (the latest decade, to date) and especially the latest year read high and may
         fall as FEMA catches up; claims for recent floods also keep arriving for months. The
         figures come from <LagBasis />. Declarations that later add counties keep the original
         declaration date in FEMA's data, so how late counties are added cannot be measured; it adds
