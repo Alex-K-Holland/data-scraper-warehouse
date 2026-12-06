@@ -14,6 +14,11 @@ export const REPO_URL = "https://github.com/Alex-K-Holland/data-scraper-warehous
 /** Public repository link; empty while the repo is private. Nothing is shown while empty. */
 export const GITHUB_URL = REPO_PUBLIC ? REPO_URL : "";
 
+/** One-line notice under the header on every page; null shows nothing. Set while the homelab
+ * pipeline is paused (2026-12-06, until spring 2027); set back to null when it runs again. */
+export const SITE_NOTICE: string | null =
+  "Data as of Dec 6, 2026 (FEMA claims through mid-Nov 2026). Pipeline paused until spring 2027.";
+
 /** The home page's description; also the static one in index.html (keep them in sync). */
 export const DEFAULT_DESCRIPTION =
   "How many NFIP flood-insurance claims fall outside federally declared flood disasters: lower and upper bound by period, state and county, from FEMA OpenFEMA data.";

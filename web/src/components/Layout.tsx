@@ -4,7 +4,7 @@ import { data } from "../data/client";
 import type { Manifest } from "../data/types";
 import type { Loadable } from "../data/useData";
 import { formatDate } from "../lib/format";
-import { AUTHOR, GITHUB_URL, SHOW_M4_PAGES, SITE_TITLE } from "../lib/site";
+import { AUTHOR, GITHUB_URL, SHOW_M4_PAGES, SITE_NOTICE, SITE_TITLE } from "../lib/site";
 
 // M4 pages keep their routes (main.tsx) but are linked only when SHOW_M4_PAGES is true.
 const NAV = [
@@ -94,6 +94,11 @@ export function Layout() {
           </nav>
         </div>
       </header>
+      {SITE_NOTICE && (
+        <aside className="site-notice" aria-label="Site status">
+          <p className="wrap">{SITE_NOTICE}</p>
+        </aside>
+      )}
       <main id="main" tabIndex={-1} className="wrap">
         <Outlet />
       </main>

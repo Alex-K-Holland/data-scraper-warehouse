@@ -195,6 +195,19 @@ h2 {
   border-bottom-color: var(--series-1);
 }
 
+/* Site-wide notice (SITE_NOTICE in lib/site.ts) */
+.site-notice {
+  background: var(--aside-bg);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+.site-notice p {
+  margin: 0 auto;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
 /* Footer */
 .site-footer {
   margin-top: 3rem;

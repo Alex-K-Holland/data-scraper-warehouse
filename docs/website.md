@@ -1,6 +1,6 @@
 # Website (Phase 3)
 
-**Status (2026-12-02):** M0–M4 merged and live at `https://floods.alexkholland.dev` (site deployed from `e10841e`; nightly export on CT 220, live run `20261202T215430Z-e49`). M5 (polish and publish: meta tags, Lighthouse fixes, README, decisions, CI, license) in review on `phase3/m5-publish`; the repository is still private.
+**Status (2026-12-06): paused.** Live at `https://floods.alexkholland.dev` (site deployed from `4cd211c`, then the paused-notice PR), serving the final export `20261206T202107Z-e73` (FEMA declarations 2026-12-05, claims 2026-11-16). The homelab pipeline is paused until spring 2027: the CT 220 timer is disabled, and the exporter key is deactivated (not deleted) for the pause. `SITE_NOTICE` in `web/src/lib/site.ts` shows the pause on every page; set it to `null` and redeploy when the pipeline runs again. M0–M5 done; the repository is public.
 
 ## Architecture (planned)
 ```
