@@ -292,9 +292,25 @@ describe("multi-year map view", () => {
 
   it("period: ?period= among the exported ones, else all years", () => {
     expect(parsePeriod("1990s", P)?.period).toBe("1990s");
+    // Old export (file key 2020-26): old and new links both open it, by its file key.
+    expect(parsePeriod("2020-26", P)?.period).toBe("2020-26");
+    expect(parsePeriod("2020s", P)?.period).toBe("2020-26");
     expect(parsePeriod("1980s", P)?.period).toBe("all_1986_plus");
     expect(parsePeriod(null, P)?.period).toBe("all_1986_plus");
     expect(parsePeriod(null, [])).toBeUndefined();
+  });
+
+  it("period: new export (file key 2020s) still opens old ?period=2020-26 links", () => {
+    const P2 = P.map((p) => (p.period === "2020-26" ? { ...p, period: "2020s" } : p));
+    expect(parsePeriod("2020-26", P2)?.period).toBe("2020s");
+    expect(parsePeriod("2020s", P2)?.period).toBe("2020s");
+  });
+
+  it("period labels follow a synthetic 2027 latest year", () => {
+    expect(periodLabel({ period: "2020s", first_year: 2020, last_year: 2027, is_open: true, rows: 1 }))
+      .toBe("2020–2027 (2027 to date)");
+    expect(periodLabel({ period: "all_1986_plus", first_year: 1986, last_year: 2027, is_open: true, rows: 1 }))
+      .toBe("1986–2027, all years (2027 to date)");
   });
 
   it("period labels carry the actual year range", () => {

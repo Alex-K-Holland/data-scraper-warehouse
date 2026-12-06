@@ -40,8 +40,9 @@ flood declarations through 1982, 86–100% have this; 26–45% in 1983–85; non
 (`analytics/diagnostics/08_incident_date_reliability.sql`). As a result, 1978–82 claims match at
 only 0.3–6%.
 
-**Decision.** The headline uses losses from 1986 on, in periods 1986–89, 1990s, 2000s, 2010s
-and 2020–26. The 412,760 earlier claims ($2.2 billion) stay in the data, flagged
+**Decision.** The headline uses losses from 1986 on, in periods 1986–89, then one per decade
+(1990s, 2000s, 2010s, 2020s; until 2026-12-06 the last one was the fixed label 2020–26, see
+"Year rollover" below). The 412,760 earlier claims ($2.2 billion) stay in the data, flagged
 `is_reliable_period = false`. The map and the events list show them with a "less reliable"
 marker.
 
@@ -131,8 +132,8 @@ transform regression could silently change the site's headline.
 **Decision.** Before writing, the export compares the new national rows with the published
 run's (`src/dw_etl/export/tolerance.py`). Each of the four shares (claims and dollars, lower
 and upper) may move at most ±0.5 points for ALL and the closed periods, and ±2.0 points for the
-open period 2020–26. National claims may not fall by more than 1%. Outside tolerance, nothing is
-written: the export exits 3 and logs the diff in `meta.etl_runs`. A person reviews it and
+open period (the decade of the latest loss year). National claims may not fall by more than 1%.
+Outside tolerance, nothing is written: the export exits 3 and logs the diff in `meta.etl_runs`. A person reviews it and
 re-runs with `--accept-headline-change`. A published headline that can't be read fails closed.
 
 **Consequences.** A large real event can block the nightly publish until reviewed. That trade
@@ -150,3 +151,22 @@ never prints the ping URL.
 
 **Consequences.** Failures arrive as alerts. The ping URL is treated like a credential and kept
 only on the ETL host.
+
+## 9. Year rollover: periods by decade, the open one from the data
+**Status:** accepted 2026-12-06.
+
+**Context.** The last headline period was the fixed label `2020-26` (V006), and the export, the
+tolerance guard, the schemas and the site all named it. A 2027 loss would have been filed under
+"2020-26", and the labels ("1986–2026") would have gone stale while the pipeline was paused.
+
+**Decision.** V009 files loss years 1986+ under `1986-89`, then one period per decade (`2020s`,
+`2030s`, …), computed from the year. Which period is open ("to date") is not stored: it is the
+decade of the latest loss year, which `headline.json` now carries (`latest_loss_year`), and the
+year ranges come from the data. One module (`src/dw_etl/export/periods.py`) and its TypeScript
+twin (`web/src/lib/format.ts`) hold the rules. The old key `2020-26` is mapped to `2020s` on
+read: by the headline guard (so the first export after V009 is compared figure by figure), by
+the site (old exports) and by the map (old `?period=2020-26` links).
+
+**Consequences.** No code change at a new year or decade. The first loss of a new decade adds a
+period row, so that export stops for review (exit 3) and the previous decade becomes closed
+(±0.5 pt). `core.dim_date` ends in 2035 (V001); extend it before then.

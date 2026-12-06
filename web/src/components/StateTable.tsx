@@ -29,7 +29,18 @@ const COLS: Col[] = [
   },
 ];
 
-export function StateTable({ recs, periods }: { recs: HeadlineRecord[]; periods: string[] }) {
+export function StateTable({
+  recs,
+  periods,
+  open,
+  allRange,
+}: {
+  recs: HeadlineRecord[];
+  periods: string[];
+  /** The open period ("to date") and "1986–2026", from headlinePeriods. */
+  open?: string;
+  allRange: string;
+}) {
   const [period, setPeriod] = useState("ALL");
   const [hideSmall, setHideSmall] = useState(true);
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({
@@ -65,7 +76,7 @@ export function StateTable({ recs, periods }: { recs: HeadlineRecord[]; periods:
           <select id={selectId} value={period} onChange={(e) => setPeriod(e.target.value)}>
             {periods.map((p) => (
               <option key={p} value={p}>
-                {formatPeriod(p, "All years, 1986–2026")}
+                {formatPeriod(p, { all: `All years, ${allRange}`, open })}
               </option>
             ))}
           </select>
@@ -86,7 +97,7 @@ export function StateTable({ recs, periods }: { recs: HeadlineRecord[]; periods:
         <table className="ranges">
           <caption id={captionId}>
             Share of claims and dollars outside declared flood disasters by state,{" "}
-            {formatPeriod(period, "1986–2026")}. Sorted by{" "}
+            {formatPeriod(period, { all: allRange, open })}. Sorted by{" "}
             {COLS.find((c) => c.key === sort.key)?.sortLabel} (
             {sort.dir === "asc" ? "ascending" : "descending"}).
             {hidden > 0 && (

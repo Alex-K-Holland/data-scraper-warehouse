@@ -18,7 +18,6 @@ WITH claim AS (
               WHEN l.county_fips <> '000'     THEN 'outside'
               ELSE 'no_county' END AS bucket,
          CASE WHEN dt.year BETWEEN 1986 AND 1989 THEN '1986-89'
-              WHEN dt.year >= 2020              THEN '2020-26'
               ELSE (dt.year/10*10)::text || 's' END AS period
   FROM core.fct_nfip_claim f
   JOIN core.dim_location l ON l.location_key = f.location_key

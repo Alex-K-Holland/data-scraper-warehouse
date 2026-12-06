@@ -50,8 +50,10 @@ data/
     county_year/<year>.json     mv_county_year_flood for one loss year
     county_period/index.json    periods (+ first/last year, is_open, rows) and per-metric min/max
     county_period/<period>.json mv_county_year_flood summed over a period's loss years: periods
-                                all_1986_plus, 1986-89, 1990s, 2000s, 2010s, 2020-26 (open-ended
-                                like the headline's); same columns as county_year; gap = any year
+                                all_1986_plus, 1986-89, then one per decade with data (1990s …
+                                2020s, …; the headline's, src/dw_etl/export/periods.py); the one
+                                holding the latest loss year is_open; same columns as county_year;
+                                gap = any year
     declaration_lag.json        days from incident begin to declaration, flood-relevant DRs with
                                 incidents in the five complete loss years before the latest:
                                 count, median, p90 (percentile_cont, whole days)
@@ -99,7 +101,12 @@ if they are stale):
    |---|---|---|
    | ALL/ALL | ±0.5 pt | may not fall by more than 1% |
    | closed periods 1986-89, 1990s, 2000s, 2010s | ±0.5 pt | – |
-   | open period 2020-26 | ±2.0 pt (a large declared event can move it legitimately) | – |
+   | open period (the decade of the latest loss year, e.g. 2020s) | ±2.0 pt (a large declared event can move it legitimately) | – |
+
+   Since V009 (2026-12-06) no period is named in code: `headline.json` carries
+   `latest_loss_year`, the open period is its decade (files without it: the latest period), and
+   the pre-V009 name `2020-26` is compared as `2020s`. When a decade starts (first 2030 loss) its
+   row is new, so that export exits 3 for review, and the 2020s fall to ±0.5 pt.
 
    A period row present in only one of the two exports also counts as a change. Outside
    tolerance: no files, no manifest, exit code **3**, and `meta.etl_runs` `failed` with the
@@ -205,7 +212,7 @@ needed): `county_year/index.json` + `<year>.json`, `county_period/index.json` + 
   1978 → latest with play/pause, default the latest complete year. A link with `year=` and no
   `view=` opens the year view (links from before the period view); without period files (an
   export older than 2026-12-02) the map offers the year view only. The latest year has a note on
-  why it reads high (see below); the open period 2020-26 a matching note (its shares with and
+  why it reads high (see below); the open period (the 2020s) a matching note (its shares with and
   without the latest year, the declaration lag from `declaration_lag.json`), all years a
   one-line note; years before 1986 dashed on the
   scale and badged "less reliable"; county-years with < 10 claims grey (no share); designation-
@@ -214,7 +221,7 @@ needed): `county_year/index.json` + `<year>.json`, `county_period/index.json` + 
   in the period view, said on the page; "designation gap" tag); "Not on the map": territories
   and areas without a 2017 county boundary (e.g. former Alaska census areas) in a table, named
   once when the area is named like its territory ("Guam").
-  Adjacent years prefetched. Deep links `/map?view=period&period=2020-26&metric=lower`,
+  Adjacent years prefetched. Deep links `/map?view=period&period=2020s&metric=lower` (old `period=2020-26` links still open the 2020s),
   `/map?view=year&year=2017&metric=lower&county=48201`.
 - **Provisional note:** one line in the home page's "How to read this" and Methodology §10
   ("The latest years are provisional"): median / p90 declaration lag and "roughly the last N

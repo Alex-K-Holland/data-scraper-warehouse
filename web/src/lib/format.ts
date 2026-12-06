@@ -85,12 +85,48 @@ export function formatDate(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? DASH : dateFmt.format(d);
 }
 
-/** Periods still receiving claims (the export's open period; see export/tolerance.py). */
-export const OPEN_PERIODS: ReadonlySet<string> = new Set(["2020-26"]);
+/**
+ * Periods of loss (export/periods.py): "1986-89", then one per decade ("1990s" … "2020s",
+ * "2030s", …). Exports before 2026-12-06 called the 2020s "2020-26"; every period key read from
+ * a file or a URL goes through normalizePeriod, so old and new exports (and old links) all work.
+ */
+const LEGACY_PERIODS: Readonly<Record<string, string>> = { "2020-26": "2020s" };
 
-/** "1986-89" -> "1986–89", "2020-26" -> "2020–26 (to date)", "ALL" -> allLabel. */
-export function formatPeriod(p: string, allLabel = "All years"): string {
-  if (p === "ALL") return allLabel;
-  const label = p.replace("-", "–");
-  return OPEN_PERIODS.has(p) ? `${label} (to date)` : label;
+export function normalizePeriod(p: string): string {
+  return LEGACY_PERIODS[p] ?? p;
+}
+
+/** First loss year of a period key ("1986-89" -> 1986, "2020s" -> 2020), NaN if not a period. */
+export function periodStart(p: string): number {
+  const k = normalizePeriod(p);
+  if (k === "1986-89") return 1986;
+  const m = /^(\d{3}0)s$/.exec(k);
+  return m ? Number(m[1]) : NaN;
+}
+
+/** Period key of a loss year (1986+). */
+export function periodOfYear(year: number): string {
+  return year <= 1989 ? "1986-89" : `${Math.floor(year / 10) * 10}s`;
+}
+
+/**
+ * The open period, still receiving claims ("to date"): the decade of the latest loss year when
+ * known, else the latest period present. Never named in code.
+ */
+export function openPeriod(periods: readonly string[], latestYear?: number): string | undefined {
+  if (latestYear != null) return periodOfYear(latestYear);
+  let best: string | undefined;
+  for (const p of periods) {
+    const k = normalizePeriod(p);
+    if (!Number.isNaN(periodStart(k)) && (best === undefined || periodStart(k) > periodStart(best))) best = k;
+  }
+  return best;
+}
+
+/** "1986-89" -> "1986–89", the open period -> "2020s (to date)", "ALL" -> `all`. */
+export function formatPeriod(p: string, { all = "All years", open }: { all?: string; open?: string } = {}): string {
+  if (p === "ALL") return all;
+  const k = normalizePeriod(p);
+  const label = k.replace("-", "–");
+  return open !== undefined && k === normalizePeriod(open) ? `${label} (to date)` : label;
 }

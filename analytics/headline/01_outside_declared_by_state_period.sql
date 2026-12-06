@@ -13,7 +13,8 @@
 --                 (pct_no_county = share of all claims in the cell).
 --   * headline share = outside / (matched + outside), for claims and for total_paid
 --                 (building + contents + ICC, gross, nominal dollars).
---   * period by loss date: 1986-89, 1990s, 2000s, 2010s, 2020-26.
+--   * period by loss date: 1986-89, then one per decade (1990s, 2000s, 2010s, 2020s, ...); the
+--                 latest is open (to date). Until 2026-12-06 (V009) 2020+ was labelled '2020-26'.
 -- Cutoff (loss year >= 1986): before ~1986 FEMA recorded incident_begin_date = declaration_date
 --   with a zero-day window for most flood declarations (86-100% through 1982, 26-45% in 1983-85,
 --   0% from 1986), so those windows cannot contain the flood and early "outside" shares would be a
@@ -23,7 +24,6 @@
 WITH c AS (
   SELECT coalesce(l.state_code, 'UN') AS state_code,
          CASE WHEN dt.year BETWEEN 1986 AND 1989 THEN '1986-89'
-              WHEN dt.year >= 2020              THEN '2020-26'
               ELSE (dt.year/10*10)::text || 's' END AS period,
          CASE WHEN f.disaster_key IS NOT NULL THEN 'matched'      -- only flood-relevant DR/EM since V005
               WHEN l.county_fips <> '000'     THEN 'outside'
