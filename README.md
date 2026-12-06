@@ -2,6 +2,9 @@
 
 **Live site: [floods.alexkholland.dev](https://floods.alexkholland.dev)**
 
+**Status (December 2026):** data as of Dec 6, 2026 (FEMA claims through mid-Nov 2026). The
+homelab pipeline is paused until spring 2027; the site stays live and serves the final export.
+
 An end-to-end data project. A nightly pipeline loads FEMA's public OpenFEMA data (2.7 million
 National Flood Insurance Program claims and 70,000 disaster-declaration records) into a
 self-hosted PostgreSQL warehouse. There it matches every claim to the flood disaster
@@ -9,7 +12,7 @@ declarations covering its county and date. The results are published as static f
 React site on AWS.
 
 **The finding:** of the 2.3 million NFIP claims since 1986 that can be placed in a county,
-**20.7–23.9%** were for losses outside any federally declared flood disaster covering that
+**20.7–23.8%** were for losses outside any federally declared flood disaster covering that
 county. Those claims account for **6.8–7.8%** of the $87.5 billion paid. The range is a lower
 and an upper bound, because FEMA's designation records have gaps (see
 [Methodology](https://floods.alexkholland.dev/methodology)).
